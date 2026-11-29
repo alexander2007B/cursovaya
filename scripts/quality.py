@@ -1,5 +1,3 @@
-"""Build-free quality run: isolated Python server, 15 pytest + 15 Postman scenarios + load."""
-
 from pathlib import Path
 import os, socket, subprocess, sys, time, json, platform
 from datetime import datetime, timezone

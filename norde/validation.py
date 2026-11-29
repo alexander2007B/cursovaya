@@ -1,16 +1,12 @@
-"""Strict request validation. JSON booleans/numbers are not coerced from strings."""
-
 import re
 from datetime import datetime
 from .domain import AppError, normalize_phone, can_rent
 
 LEGAL_VERSION = "2026-11-23.1"
 
-
 def check(condition, field, message="Проверьте заполнение полей"):
     if not condition:
         raise AppError(400, message, {field: [message]})
-
 
 def strict(data, allowed, required=()):
     check(isinstance(data, dict), "body")
@@ -20,7 +16,6 @@ def strict(data, allowed, required=()):
         check(k in data, k, "Обязательное поле")
     return data.copy()
 
-
 def text(data, k, lo, hi):
     v = data.get(k)
     check(isinstance(v, str), k)
@@ -28,10 +23,8 @@ def text(data, k, lo, hi):
     check(lo <= len(v) <= hi, k)
     data[k] = v
 
-
 def integer(data, k, lo, hi):
     check(type(data.get(k)) is int and lo <= data[k] <= hi, k)
-
 
 def credentials(data, register=False):
     extra = (
@@ -87,7 +80,6 @@ def credentials(data, register=False):
         )
     return d
 
-
 def profile(data):
     d = strict(
         data,
@@ -99,7 +91,6 @@ def profile(data):
     if any(k in d for k in ["ageConfirmed", "licenseConfirmed", "drivingExperience"]):
         check(can_rent(d), "drivingExperience", "Подтвердите возраст, права и стаж")
     return d
-
 
 PHOTO = r"^/(?:images/[a-zA-Z0-9_/-]+\.(?:svg|jpg|jpeg|png|webp)|uploads/[a-f0-9]{32}\.webp)$"
 CAR_FIELDS = {
@@ -119,7 +110,6 @@ CAR_FIELDS = {
     "description",
     "status",
 }
-
 
 def car(data, partial=False, manager=False):
     d = strict(
@@ -167,7 +157,6 @@ def car(data, partial=False, manager=False):
             "gallery",
         )
     return d
-
 
 def booking(data):
     d = strict(

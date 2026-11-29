@@ -1,18 +1,14 @@
-"""Opaque, signed cookie ID; session data lives only in MongoDB."""
-
 import hashlib, secrets
 from datetime import datetime, timedelta, timezone
 from flask.sessions import SessionInterface, SessionMixin
 from werkzeug.datastructures import CallbackDict
 from itsdangerous import TimestampSigner, BadSignature, SignatureExpired
 
-
 class MongoSession(CallbackDict, SessionMixin):
     def __init__(self, data=None, sid=None):
         super().__init__(data, lambda self: setattr(self, "modified", True))
         self.sid = sid or secrets.token_urlsafe(32)
         self.modified = False
-
 
 class MongoSessions(SessionInterface):
     session_class = MongoSession

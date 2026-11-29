@@ -1,5 +1,3 @@
-"""Flask/Jinja application and compatible JSON API backed by real MongoDB."""
-
 import base64, csv, gzip, hashlib, io, json, os, re, secrets, threading, time
 from collections import defaultdict, deque
 from datetime import datetime, timezone
@@ -47,16 +45,13 @@ STATUSES = {
     "rented": "В аренде",
 }
 
-
 def utcnow():
     return datetime.now(timezone.utc)
-
 
 def oid(value):
     if not isinstance(value, str) or not re.fullmatch("[a-fA-F0-9]{24}", value):
         raise AppError(400, "Некорректный идентификатор")
     return ObjectId(value)
-
 
 def safe(value):
     if isinstance(value, ObjectId):
@@ -72,7 +67,6 @@ def safe(value):
     if isinstance(value, (list, tuple)):
         return [safe(x) for x in value]
     return value
-
 
 def public_user(user):
     if not user:
@@ -92,7 +86,6 @@ def public_user(user):
         },
         "id": str(user["_id"]),
     }
-
 
 def create_app(config=None):
     load_dotenv(ROOT / ".env")

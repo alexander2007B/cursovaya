@@ -1,4 +1,3 @@
-"""Local full-stack launcher; uses only the standard library before setup."""
 import argparse
 import os
 from pathlib import Path
@@ -9,10 +8,8 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 PYTHON = ROOT / '.venv' / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
 
-
 def run(command, **kwargs):
     subprocess.run([str(x) for x in command], cwd=ROOT, check=True, **kwargs)
-
 
 def main():
     parser = argparse.ArgumentParser(description='NORDÉ: Python + local MongoDB')
@@ -32,7 +29,7 @@ def main():
         run([PYTHON, 'scripts/setup.py'])
     elif not (ROOT / '.env').exists():
         raise SystemExit('First run: python scripts/local.py --setup')
-    # Never replace an existing .env or silently seed an external database.
+
     run([PYTHON, '-c', '''from dotenv import load_dotenv
 import os
 from urllib.parse import urlsplit
@@ -49,7 +46,6 @@ assert u.hostname in ("127.0.0.1", "localhost") and u.port in (None,27017), "Loc
         return
     print('Opening local full version. Address: http://localhost:3000 (unless PORT differs in .env). Ctrl+C stops the site.', flush=True)
     run([PYTHON, 'app.py'])
-
 
 if __name__ == '__main__':
     try:

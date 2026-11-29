@@ -1,4 +1,3 @@
-/* Shared floating masthead for customer pages and staff tools. */
 :is(.client-site, .staff-site) .header {
   position: sticky;
   z-index: 50;

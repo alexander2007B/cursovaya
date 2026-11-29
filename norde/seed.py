@@ -1,12 +1,9 @@
-"""Add missing demo records without deleting users, cars or bookings."""
-
 import argparse, json, os
 from pathlib import Path
 from datetime import datetime, timezone
 import bcrypt
 from dotenv import load_dotenv
 from pymongo import MongoClient
-
 
 def seed(uri):
     client = MongoClient(uri, tz_aware=True)
@@ -79,7 +76,6 @@ def seed(uri):
             )
     client.close()
     print("Учебные данные готовы; существующие записи сохранены.")
-
 
 if __name__ == "__main__":
     load_dotenv()

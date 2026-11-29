@@ -1,9 +1,6 @@
-"""Pure Python rental rules used by the server and pytest."""
-
 from datetime import datetime, date
 from zoneinfo import ZoneInfo
 import re
-
 
 class AppError(Exception):
     def __init__(self, status, message, fields=None):
@@ -12,10 +9,8 @@ class AppError(Exception):
         self.message = message
         self.fields = fields
 
-
 def today():
     return datetime.now(ZoneInfo("Europe/Moscow")).date().isoformat()
-
 
 def parse_date(value):
     try:
@@ -24,7 +19,6 @@ def parse_date(value):
         return date.fromisoformat(value)
     except ValueError:
         raise AppError(400, "Такой даты не существует") from None
-
 
 def calculate_quote(car, start, end, extras=None, now=None):
     days = (parse_date(end) - parse_date(start)).days
@@ -46,7 +40,6 @@ def calculate_quote(car, start, end, extras=None, now=None):
         deposit=car.get("deposit", 0),
     )
 
-
 def validate_transition(old, new, role):
     allowed = {
         "new": ["confirmed", "cancelled"],
@@ -58,7 +51,6 @@ def validate_transition(old, new, role):
     if new not in allowed.get(old, []) or (role == "client" and new != "cancelled"):
         raise AppError(409, "Этот переход статуса недоступен")
 
-
 def normalize_phone(value):
     if not isinstance(value, str) or re.search(r"[^\d+()\s-]", value):
         raise AppError(400, "Введите российский номер телефона")
@@ -68,7 +60,6 @@ def normalize_phone(value):
     if not re.fullmatch(r"\d{10}", digits):
         raise AppError(400, "Введите 10 цифр номера после +7")
     return "+7" + digits
-
 
 def can_rent(user):
     return (

@@ -1,11 +1,8 @@
-"""HTTP integration against the isolated server and real MongoDB replica set."""
-
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import json, time
 import pytest, requests
 from conftest import BASE
-
 
 def session(role=None):
     s = requests.Session()
@@ -19,12 +16,10 @@ def session(role=None):
         s.headers["X-CSRF-Token"] = r.json()["csrfToken"]
     return s
 
-
 def call(s, method, path, body=None, status=200):
     r = s.request(method, BASE + path, json=body)
     assert r.status_code == status, r.text
     return r.json()
-
 
 from pymongo import MongoClient
 from bson import ObjectId
@@ -33,7 +28,6 @@ DATABASE = MongoClient(
     "mongodb://127.0.0.1:27017/norde_python_test?replicaSet=rs0&directConnection=true"
 ).get_default_database()
 
-
 @pytest.fixture
 def actors():
     a = [session(r) for r in ["admin", "manager", "client"]]
@@ -41,11 +35,9 @@ def actors():
     for s in a:
         s.close()
 
-
 def dates(offset=0):
     start = datetime.now(timezone(timedelta(hours=3))).date() + timedelta(days=offset)
     return {"from": str(start), "to": str(start + timedelta(days=1))}
-
 
 def test_registration_records_and_password():
     with session() as s:
@@ -76,7 +68,6 @@ def test_registration_records_and_password():
             saved["legal"]["consentVersion"] == body["legalVersion"]
             and saved["legal"]["consentAcceptedAt"]
         )
-
 
 def test_rental_lifecycle_and_history(actors):
     admin, manager, client = actors
@@ -114,13 +105,12 @@ def test_rental_lifecycle_and_history(actors):
     saved = DATABASE.rentals.find_one({"_id": ObjectId(r["_id"])})
     assert saved["returnMileage"] == car["mileage"] + 10 and len(saved["history"]) == 4
 
-
 def test_parallel_booking_conflict(actors):
     _, _, client = actors
     car = next(
         c for c in call(client, "GET", "/api/cars")["cars"] if c["brand"] == "BMW"
     )
-    # Distinct sessions, same car and interval. Both transactions must contend.
+
     other = session("client")
     body = dict(carId=car["_id"], **dates(3))
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -144,7 +134,6 @@ def test_parallel_booking_conflict(actors):
         "/api/rentals/" + rental["_id"] + "/status",
         {"status": "cancelled"},
     )
-
 
 def test_four_photos_and_archiving(actors):
     admin, manager, _ = actors
@@ -186,10 +175,9 @@ def test_four_photos_and_archiving(actors):
     )
     call(admin, "DELETE", "/api/admin/cars/" + car["_id"])
     assert all(c["_id"] != car["_id"] for c in call(admin, "GET", "/api/cars")["cars"])
-    # Archiving does not delete the service history.
+
     rows = call(manager, "GET", "/api/admin/maintenance")
     assert car["_id"] in json.dumps(rows)
-
 
 def test_csrf_and_role_boundaries():
     with session() as guest:

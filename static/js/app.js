@@ -474,8 +474,7 @@ async function loadPage() {
   if (page === 'account') await loadAccount();
   if (page === 'admin') await loadAdmin();
 }
-// All dialogs require a pointer press AND release on the backdrop to close.
-// Dragging text out of a field cannot dismiss the dialog.
+
 document.addEventListener('click', async e => {
   const b = e.target.closest('[data-action]');
   if (!b) return;

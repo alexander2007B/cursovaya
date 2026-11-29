@@ -1,5 +1,3 @@
-"""Create local configuration without overwriting existing secrets or data."""
-
 from pathlib import Path
 import secrets
 

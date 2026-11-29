@@ -259,7 +259,7 @@ th,
     backdrop-filter: none;
   }
 }
-/* Complete shared surfaces, including more specific category/state selectors. */
+
 .car-card.comfort .car-visual,
 .car-card.business .car-visual,
 .car-card.suv .car-visual,

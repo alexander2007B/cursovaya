@@ -1,5 +1,3 @@
-"""Smoke the browser-storage demo served by Python. Does not require MongoDB."""
-
 from pathlib import Path
 import json, sys, time
 

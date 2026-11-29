@@ -1,8 +1,3 @@
-"""Execute the 15 HTTP scenarios described in the Postman collection, in Python.
-This runner does not pretend to execute Postman's JavaScript sandbox. The same
-collection can be imported into the standalone Postman app for that purpose.
-"""
-
 import json, re, uuid
 from pathlib import Path
 from datetime import datetime, timedelta
@@ -11,7 +6,6 @@ import pytest, requests
 
 BASE = "http://127.0.0.1:3101"
 COLLECTION = json.loads(Path("docs/postman_collection.json").read_text())
-
 
 @pytest.fixture(scope="module")
 def state():
@@ -26,7 +20,6 @@ def state():
     }
     yield s, values
     s.close()
-
 
 @pytest.mark.parametrize("item", COLLECTION["item"], ids=lambda item: item["name"])
 def test_postman_http_scenario(item, state):

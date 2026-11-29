@@ -1,5 +1,3 @@
-"""Render evidence from real MongoDB stdout and the new pytest load JSON."""
-
 from pathlib import Path
 from datetime import datetime, timezone
 import json, subprocess, statistics, hashlib, os, textwrap
@@ -34,8 +32,7 @@ stdout = subprocess.check_output(
     ["docker", "exec", container, "mongosh", "--quiet", "--eval", query], text=True
 )
 (report / "mongosh.txt").write_text(stdout)
-# database.png is a real terminal-window capture. Never redraw it from text.
-# To refresh it, run capture-mongo-console.sh in a terminal and capture that window.
+
 plt.rcParams["font.family"] = "DejaVu Sans"
 fig, axes = plt.subplots(1, 2, figsize=(12, 4.8))
 summary = {}

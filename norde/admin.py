@@ -1,4 +1,3 @@
-"""Create the first real administrator interactively, without demo seed or defaults."""
 import argparse,getpass,os
 from datetime import datetime,timezone
 from pathlib import Path

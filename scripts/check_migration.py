@@ -1,5 +1,3 @@
-"""Verify compatibility in a disposable sample DB; never changes a working DB."""
-
 from pathlib import Path
 from datetime import datetime, timezone
 import json, bcrypt

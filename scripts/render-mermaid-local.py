@@ -1,8 +1,3 @@
-"""Export the project's Mermaid source through a normal local HTTP application.
-Use an activated requirements-test.txt environment. Set MERMAID_DIST to the
-downloaded browser-only mermaid/dist directory.
-No browser policies are changed.
-"""
 from pathlib import Path
 import functools,http.server,os,tempfile,threading,shutil,json
 from selenium import webdriver

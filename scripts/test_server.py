@@ -1,5 +1,3 @@
-"""Start only the isolated Python test database; never accepts a working DB URI."""
-
 from pymongo import MongoClient
 from norde.seed import seed
 from norde.app import create_app

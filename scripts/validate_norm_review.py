@@ -1,4 +1,3 @@
-"""Validate the current Word against the user's clarified formatting notes."""
 from pathlib import Path
 from zipfile import ZipFile
 import json,re,shutil
@@ -36,7 +35,7 @@ assert not re.search(r'\[\d+(?:,\s*\d+)*\]',source) and 'FORMULA:' not in source
 with ZipFile(out/'Baev_NORDE_25-30.docx') as z:assert z.read('word/document.xml').decode().count('<a:ln ')==10
 for n,page in enumerate(pdf,1):
  for word in page.get_text('words'):assert word[0]>=84 and word[2]<=554,(n,word)
-# All NFR rows stay on one page; AC continues with an explicit repeated heading.
+
 find=lambda key:[i+1 for i,page in enumerate(pdf) if key in page.get_text()]
 assert len(set(find(f'NFR-{i:02}')[0] for i in range(1,15)))==1
 continuation_page=find('AC-10')[0];t=pdf[continuation_page-1].get_text();assert 'Перенос таблицы 3' in t and 'Условие и действие' in t

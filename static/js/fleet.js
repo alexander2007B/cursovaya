@@ -1,4 +1,3 @@
-// Shared coursework fleet; one data set for MongoDB and browser demo.
 export const fleet = [{
   brand: "Solaris",
   model: "KRS Comfort",

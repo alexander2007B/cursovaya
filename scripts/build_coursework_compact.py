@@ -1,4 +1,3 @@
-"""Build the final coursework using the supplied VKSIT Regulation §§6.1–6.15."""
 from pathlib import Path
 import re,json,uuid,zipfile
 from docx import Document
@@ -11,7 +10,7 @@ from lxml import etree as ET
 ROOT=Path(__file__).resolve().parents[1];OUT=ROOT/'docs/coursework-30';OUT.mkdir(exist_ok=True)
 title_data=json.loads((OUT/'title-data.json').read_text())
 FONT='Times New Roman';source=(OUT/'coursework.md').read_text().translate(str.maketrans({'—':'-','–':'-','−':'-','‑':'-'}))
-# Number figures in reading order and supply the required first textual references.
+
 figures=[];lines=[]
 for line in source.splitlines():
  m=re.match(r'!\[(.*?)\]\((.*?)\)',line.strip())
@@ -55,7 +54,7 @@ def para(text='',align=None,indent=1.25,before=0,after=0,spacing=1.5,bold=False,
   child=OxmlElement('w:r');prop=OxmlElement('w:rPr');fonts=OxmlElement('w:rFonts');fonts.set(qn('w:ascii'),FONT);fonts.set(qn('w:hAnsi'),FONT);prop.append(fonts);child.append(prop);t=OxmlElement('w:t');t.text=url;child.append(t);h.append(child);p._p.append(h)
   tail=p.add_run(after_text);tail.font.name=FONT;tail.font.size=Pt(12)
  return p
-# Title copied from the supplied Regulation's Appendix 1; user data overrides sample data.
+
 from copy import deepcopy
 sample=Document(ROOT/'docs/coursework-30/title-template.docx')
 replacements={122:'КУРСОВОЙ ПРОЕКТ',124:'по '+title_data['mdk_code']+'. '+title_data['mdk'],126:title_data['project_title'],128:'Группа: '+title_data['group']+', специальность '+title_data['specialty'],131:'Студент: _________________ (А.П. Баев)             «_____»_______________2026 г.',132:'Руководитель: _____________ (Д.С. Мартяков)     «_____»_______________2026 г.',133:'Нормоконтролер: __________ (А.И. Трофимова)    «_____»_______________2026 г.',139:'2026 г.'}
@@ -71,18 +70,17 @@ for idx in range(115,134):
   fonts=run._r.get_or_add_rPr().get_or_add_rFonts()
   for attr in ['w:ascii','w:hAnsi','w:eastAsia','w:cs']:fonts.set(qn(attr),FONT)
  if idx==139:f.keep_with_next=False
-# Ordinary editable body paragraphs at the bottom of the title page.
-# Fixed paragraph spacing replaces footer positioning; no text boxes or images.
+
 doc.paragraphs[-1].paragraph_format.keep_with_next=False
 p=para('Вологда',A.CENTER,0,before=312,spacing=1,keep=True)
 p=para('2026 г.',A.CENTER,0,spacing=1)
-# Fixed final-edition contents: actual PDF page numbers, ordinary editable text.
-# No automatic TOC field: office viewers must not replace its cached page numbers.
+
 p=para('СОДЕРЖАНИЕ',A.CENTER,0,after=18);p.paragraph_format.page_break_before=True
 for level,title in headings:
- p=para('',A.LEFT,0,spacing=1.5);p.paragraph_format.left_indent=Cm(.5*(level-1));p.paragraph_format.tab_stops.add_tab_stop(Cm(16.5-.5*(level-1)),WD_TAB_ALIGNMENT.RIGHT,WD_TAB_LEADER.DOTS)
- r=p.add_run(title+'\t'+str(pages.get(title,'00')));r.font.name=FONT;r.font.size=Pt(12)
-# Explicit appendix-number style, independent of its centered bold title.
+ p=para('',A.LEFT,0,spacing=1.5);p.paragraph_format.left_indent=Cm(0);p.paragraph_format.tab_stops.add_tab_stop(Cm(16.5),WD_TAB_ALIGNMENT.RIGHT,WD_TAB_LEADER.DOTS)
+ toc_title='Приложение' if title.startswith('Приложение ') else title
+ r=p.add_run(toc_title+'\t'+str(pages.get(title,'00')));r.font.name=FONT;r.font.size=Pt(12)
+
 if 'Appendix Number' not in doc.styles:
  st=doc.styles.add_style('Appendix Number',1);st.base_style=normal
 st=doc.styles['Appendix Number'];st.font.name=FONT;st.font.size=Pt(12);st.font.bold=False;st.paragraph_format.alignment=A.RIGHT;st.paragraph_format.first_line_indent=Cm(0);st.paragraph_format.keep_with_next=True;st.paragraph_format.line_spacing=1
@@ -95,7 +93,7 @@ def table(group):
  para(f'Таблица {n}',A.RIGHT,0,before=6,spacing=1,keep=True)
  para(title,A.CENTER,0,after=6,spacing=1,keep=True)
  cols=len(rows[0]);widths={2:[5,11.5],3:[2,6.7,7.8] if rows[0][0]=='Код' else [4,6,6.5],4:[2.5,4.7,4.7,4.6],5:[4.2,3.1,3.1,3.0,3.1],6:[3.2,2.6,2.8,2.2,3,2.7]}[cols]
- # Small tables stay together. Long tables are split into explicit continued parts.
+
  chunks=[rows[1:][i:i+9] for i in range(0,len(rows)-1,9)] if len(rows)>16 else [rows[1:]]
  for part,chunk in enumerate(chunks):
   if part:
@@ -132,7 +130,7 @@ while i<len(lines):
   r=p.add_run('\t'+expression.strip()+'\t('+number.strip()+')');r.font.name=FONT;r.font.size=Pt(12)
   i+=1;continue
  if line.startswith('APPENDIX_TITLE:'):
-  # Appendix description is retained in the source but is not a printed heading.
+
   i+=1;continue
  if line.startswith('|'):
   group=[]
@@ -146,14 +144,13 @@ while i<len(lines):
   while i<len(lines) and not lines[i].startswith('```'):
    p=para(lines[i],A.LEFT,0,spacing=1);p.paragraph_format.keep_with_next=i+1<len(lines) and not lines[i+1].startswith('```');i+=1
   i+=1;continue
- # A bibliography entry retains its actual number, independent of list autoformat.
+
  para(line,indent=1.25,spacing=1.25 if in_bibliography else 1.5);i+=1
 props=doc.core_properties;props.title=title_data['project_title'].replace('\n',' ');props.author=title_data['author'];props.subject='Курсовой проект · ВКСИИТ';props.language='ru-RU'
 for node in doc.element.iter(qn('w:t')):
  if node.text:node.text=node.text.translate(str.maketrans({'—':'-','–':'-','−':'-','‑':'-'}))
 path=OUT/'Baev_NORDE_25-30.docx';doc.save(path)
-# Embed the actual unrestricted-embedding XO Thames font files (OS/2 fsType=0).
-# Fonts come from the official MyOffice distribution, never from a substitute face.
+
 fontdir=ROOT.parent/'.coursework-fonts/TTF'
 if FONT=='XO Thames' and fontdir.exists():
  with zipfile.ZipFile(path) as z:files={n:z.read(n) for n in z.namelist()}

@@ -1,4 +1,3 @@
-"""Package the current Python coursework and its real evidence."""
 from pathlib import Path
 from zipfile import ZipFile,ZIP_DEFLATED
 import re
