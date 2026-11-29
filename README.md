@@ -16,6 +16,9 @@ python app.py
 
 ## Полная версия с MongoDB
 
+[Пошаговая установка на компьютер, запуск и MongoDB Compass](docs/LOCAL_SETUP.md). Быстрая настройка: `python scripts/local.py --setup`, затем `python scripts/local.py`.
+
+
 ```sh
 python scripts/setup.py
 docker compose up -d --wait mongo
