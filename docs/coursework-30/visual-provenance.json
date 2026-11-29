@@ -1,5 +1,5 @@
 {
-  "at": "2026-11-27",
+  "at": "2026-11-29",
   "stack": "Python / Flask / Jinja / PyMongo",
   "screenshots": "Real Selenium browser screenshots; database.png is native terminal capture with Python health and mongosh",
   "diagrams": "Mermaid source exported through actual Chromium",
@@ -15,17 +15,17 @@
     "docs/mermaid/idef_context.mmd": "4201de8838a26003d2c8d229cb2108e6bd16e273c40d26c4699f48b8c046c7f7",
     "docs/mermaid/classes.mmd": "0a392935760fc2e508a05fe9b53585e732e5bc6424705822ec054527afe7d218",
     "docs/mermaid/activity.mmd": "80eb15790d8be9d2d18f223c214748f85842556b45364602a55f0158ae553ffd",
-    "docs/diagrams/dfd.png": "19c07098d46b2250939e633a3682d271f20a4d86fec2e2715969b2e5e3b453aa",
-    "docs/diagrams/architecture.png": "bf17dd6217e983311e029fa6142bd95b3269d4cf26a4a755ad655f4b9fb60f32",
-    "docs/diagrams/idef_a2.png": "60d9a590ce5b610b53e2eb4a0ab6cdadadd9157c68ed62ddff1532ef4493413b",
-    "docs/diagrams/idef_context.png": "d8b160e7bccda1a16d38e851464529ad6b76ce71358ac3576c6537f5266249cd",
-    "docs/diagrams/er.png": "78dec79d8286b26827dd809abad287524a5b0051f213a0a25e03dcc8febde68a",
-    "docs/diagrams/idef_a0.png": "ca2fc295c23dc48bc3e0fb8f7aab08a52645102ed524e2dbf9ea736f19f0efc4",
-    "docs/diagrams/activity.png": "5c4b02f19fea80d4b97dfbcaf8800cfafd5232a19e2f26449dbf4493db677968",
-    "docs/diagrams/sequence.png": "c0ea3bec3e856e1e7dfe6790da1c5d58b1e9e88cf9be2f169b374d9033576782",
-    "docs/diagrams/usecase.png": "1fe1cd4c4c566a3f2ab7686b23f4980a8b211aa125c2a8d714c7aed6dd1f5f1e",
-    "docs/diagrams/states.png": "b16cd362a6643771d6e88b11b70976cde335676fe36b4b94afbb82865b5f2b86",
-    "docs/diagrams/classes.png": "2b140ddef54705163f7803aa8f98ff32083597f2b788394a246127a7c110d13b",
+    "docs/diagrams/dfd.png": "f27ec37e029035d81e94c63d178ac122d888f6c1038d97ef988500ff85b04c19",
+    "docs/diagrams/architecture.png": "f9c40c07bf1957d7b2078d8f386f51ffa0847102709095fd4eb2eca9dd034699",
+    "docs/diagrams/idef_a2.png": "f58c1699cec29dc963070590b5d747139ae41ef94b80f85f421e9c23dfb3105f",
+    "docs/diagrams/idef_context.png": "d08040b1d1fe1732152c96da1aed7c8fd922f32b828919ceccac5f70dd6bd8f7",
+    "docs/diagrams/er.png": "403cde2c31c282f50d3d8ae5dcc127cf748cf7141731c4a577948612a954f7bb",
+    "docs/diagrams/idef_a0.png": "582573bc844be567eab62a7deeed8e9883087b3ebc51029151925fdd6db734e9",
+    "docs/diagrams/activity.png": "995c92be43b99669530d6db8287ffdf1150515b7a1885671addaa7669e65d4a7",
+    "docs/diagrams/sequence.png": "26b6caecd37214b361e96a4d787122951ab2df6432efc1d108f05984db305c1a",
+    "docs/diagrams/usecase.png": "d848974db45f36c99cc7e65b5558a257fcb99bba54057ace32c9df0bd2a6684d",
+    "docs/diagrams/states.png": "6a0d9e8aa8d11995f69524ef1225c7ea43bf3bc0b217b14d01dd136092c00432",
+    "docs/diagrams/classes.png": "e4d19797948589b563b35f83cedd87163d893a3fc031cd5071a4f4fced3c9e28",
     "docs/screenshots/coursework/database.png": "eafe575a91b10c48d30a8b6da520466b60d9928ffc58bdac4fd17f36724f135e",
     "docs/screenshots/coursework/maintenance.png": "7e8e02f3cb7654fa9c46625027a25ec16708932c753d391f1127d6f3a0f8eabb",
     "docs/screenshots/coursework/consent.png": "b107057c5925e74120643e12d8d2885bddea9a8e9696f2aba1646e084813cf09",
@@ -42,6 +42,9 @@
     "docs/screenshots/coursework/registration.png": "c020cb06f093285c01419d3f8244a4d51f2ea33a798fc9346e92297fc54e908c",
     "docs/screenshots/coursework/consents.png": "c926fa984068e140235244921dfb462ab2440f903cb3cdf9a770f70a117ba22e",
     "docs/screenshots/coursework/footer.png": "49988e4e0b20027a76378bd99949197a1b73e7969559b18db852baa96d4df6e1",
-    "docs/screenshots/coursework/fleet.png": "99f74fd30eed04cf83378865b4d85763f4663b3386e55b0fad4c590c76c99601"
-  }
+    "docs/screenshots/coursework/fleet.png": "99f74fd30eed04cf83378865b4d85763f4663b3386e55b0fad4c590c76c99601",
+    "docs/mermaid/config.json": "bbd601fbb56995f8d3db6c42541706a5b555153700e78bf3e56f97a5f5c62480",
+    "docs/mermaid/render-page.html": "c48da9773af825a4c4dea6af9b1d366e0bf72fd86eacb591152aa3dc398052e8"
+  },
+  "diagram_style": "Original project Mermaid sources; charcoal background and blue blocks inspired by user-provided coursework example. No text or diagrams copied."
 }

@@ -39,7 +39,7 @@ for name in ['Normal','Heading 1','Heading 2','Heading 3']:
 doc.styles['Footer'].font.name=FONT;doc.styles['Footer'].font.size=Pt(12)
 for key in ['autoHyphenation']:
  node=OxmlElement('w:'+key);node.set(qn('w:val'),'0');doc.settings.element.append(node)
-update=OxmlElement('w:updateFields');update.set(qn('w:val'),'true');doc.settings.element.append(update)
+update=OxmlElement('w:updateFields');update.set(qn('w:val'),'false');doc.settings.element.append(update)
 sec.different_first_page_header_footer=True
 p=sec.footer.paragraphs[0];p.alignment=A.CENTER;p.paragraph_format.first_line_indent=Cm(0);p.paragraph_format.line_spacing=1
 run=p.add_run();run.font.name=FONT;run.font.size=Pt(12);field=OxmlElement('w:fldSimple');field.set(qn('w:instr'),'PAGE');run._r.addnext(field)
@@ -59,7 +59,7 @@ def para(text='',align=None,indent=1.25,before=0,after=0,spacing=1.5,bold=False,
 from copy import deepcopy
 sample=Document(ROOT/'docs/coursework-30/title-template.docx')
 replacements={122:'КУРСОВОЙ ПРОЕКТ',124:'по '+title_data['mdk_code']+'. '+title_data['mdk'],126:title_data['project_title'],128:'Группа: '+title_data['group']+', специальность '+title_data['specialty'],131:'Студент: _________________ (А.П. Баев)             «_____»_______________2026 г.',132:'Руководитель: _____________ (Д.С. Мартяков)     «_____»_______________2026 г.',133:'Нормоконтролер: __________ (А.И. Трофимова)    «_____»_______________2026 г.',139:'2026 г.'}
-for idx in range(115,140):
+for idx in range(115,134):
  original=sample.paragraphs[idx]
  p=doc.add_paragraph();p._p.getparent().replace(p._p,deepcopy(original._p));p=doc.paragraphs[-1]
  if idx in replacements:p.text=replacements[idx]
@@ -71,17 +71,17 @@ for idx in range(115,140):
   fonts=run._r.get_or_add_rPr().get_or_add_rFonts()
   for attr in ['w:ascii','w:hAnsi','w:eastAsia','w:cs']:fonts.set(qn(attr),FONT)
  if idx==139:f.keep_with_next=False
-# TOC field with a usable cached result. Appendix names are excluded.
+# Ordinary editable body paragraphs at the bottom of the title page.
+# Fixed paragraph spacing replaces footer positioning; no text boxes or images.
+doc.paragraphs[-1].paragraph_format.keep_with_next=False
+p=para('Вологда',A.CENTER,0,before=312,spacing=1,keep=True)
+p=para('2026 г.',A.CENTER,0,spacing=1)
+# Fixed final-edition contents: actual PDF page numbers, ordinary editable text.
+# No automatic TOC field: office viewers must not replace its cached page numbers.
 p=para('СОДЕРЖАНИЕ',A.CENTER,0,after=18);p.paragraph_format.page_break_before=True
-first_toc=True;last_toc=None
 for level,title in headings:
  p=para('',A.LEFT,0,spacing=1.5);p.paragraph_format.left_indent=Cm(.5*(level-1));p.paragraph_format.tab_stops.add_tab_stop(Cm(16.5-.5*(level-1)),WD_TAB_ALIGNMENT.RIGHT,WD_TAB_LEADER.DOTS)
- if first_toc:
-  r=p.add_run();begin=OxmlElement('w:fldChar');begin.set(qn('w:fldCharType'),'begin');r._r.append(begin)
-  r=p.add_run();ins=OxmlElement('w:instrText');ins.set(qn('xml:space'),'preserve');ins.text=' TOC \\o "1-3" \\h \\z \\t "Appendix Number,1" ';r._r.append(ins)
-  r=p.add_run();sep=OxmlElement('w:fldChar');sep.set(qn('w:fldCharType'),'separate');r._r.append(sep);first_toc=False
- r=p.add_run(title+'\t'+str(pages.get(title,'00')));r.font.name=FONT;r.font.size=Pt(12);last_toc=p
-r=last_toc.add_run();end=OxmlElement('w:fldChar');end.set(qn('w:fldCharType'),'end');r._r.append(end)
+ r=p.add_run(title+'\t'+str(pages.get(title,'00')));r.font.name=FONT;r.font.size=Pt(12)
 # Explicit appendix-number style, independent of its centered bold title.
 if 'Appendix Number' not in doc.styles:
  st=doc.styles.add_style('Appendix Number',1);st.base_style=normal
@@ -132,7 +132,8 @@ while i<len(lines):
   r=p.add_run('\t'+expression.strip()+'\t('+number.strip()+')');r.font.name=FONT;r.font.size=Pt(12)
   i+=1;continue
  if line.startswith('APPENDIX_TITLE:'):
-  para(line.split(':',1)[1].strip(),A.CENTER,0,after=18,spacing=1,bold=True,keep=True);i+=1;continue
+  # Appendix description is retained in the source but is not a printed heading.
+  i+=1;continue
  if line.startswith('|'):
   group=[]
   while i<len(lines) and lines[i].strip().startswith('|'):group.append(lines[i]);i+=1
