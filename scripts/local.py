@@ -53,6 +53,6 @@ if __name__ == '__main__':
     try:
         main()
     except subprocess.CalledProcessError as exc:
-        raise SystemExit(f'Command failed ({exc.returncode}). Check the message above. Docker Desktop must be running.')
+        raise SystemExit(f'Command failed ({exc.returncode}). Read the error message above; check Docker readiness, ports and dependencies.')
     except KeyboardInterrupt:
         pass
