@@ -1,0 +1,89 @@
+NORDÉ — сайт и тесты для защиты курсового проекта
+
+БЫСТРЫЙ ЗАПУСК НА WINDOWS (двойным щелчком):
+  1_setup.bat — первая подготовка сайта и тестов;
+  2_start_site.bat — запуск сайта;
+  3_run_tests.bat — полный набор проверок.
+Перед этим установи Python 3.12, запусти Docker Desktop. Для Selenium нужен Google Chrome.
+Ниже — те же действия вручную и команды для показа Red–Green.
+
+1. ПОДГОТОВКА
+Нужны Python 3.12, запущенный Docker Desktop и Google Chrome для Selenium.
+При первой установке нужен интернет: pip скачивает библиотеки, Docker — MongoDB,
+а Selenium Manager — подходящий драйвер браузера. Git и Node.js не требуются.
+Открой PowerShell в этой папке, рядом с app.py.
+
+2. ЗАПУСК САЙТА С MONGODB
+Первый раз:
+  py -3.12 scripts/local.py --setup
+Запуск сайта:
+  py -3.12 scripts/local.py
+Адрес: http://localhost:3000
+Администратор: admin@avtobaza.test
+Менеджер: manager@avtobaza.test
+Клиент: client@avtobaza.test
+Учебный пароль для этих аккаунтов: Avtobaza2026!
+Остановка сайта: Ctrl+C. Docker Desktop оставляй запущенным.
+При следующих запусках выполняй только команду запуска сайта.
+Данные сохраняются в Docker volume, фотографии — в uploads.
+Твой существующий пароль повторная подготовка не сбрасывает.
+
+3. УСТАНОВКА БИБЛИОТЕК ДЛЯ ТЕСТОВ
+В другом терминале, в этой же папке:
+  .\.venv\Scripts\python.exe -m pip install -r requirements-test.txt
+Активация .venv и смена политики PowerShell не нужны.
+
+4. ПОЛНЫЙ ПРОГОН
+  .\.venv\Scripts\python.exe -m scripts.quality
+Скрипт сам запускает тестовый сервер на порту 3101 и останавливает его после проверок.
+Выполняются 15 функциональных случаев pytest, включая 4 Selenium;
+15 HTTP-сценариев коллекции Postman через Python Requests;
+4 нагрузочных режима, каждый по 3 повтора.
+Отчёты: docs/reports/python-final — TXT, JUnit XML и JSON.
+Selenium запускает Chrome без видимого окна (headless).
+Скриншоты Selenium: docs/screenshots/coursework.
+Ранее полученные результаты приложены; после нового запуска файлы обновятся.
+
+Тесты пересоздают ТОЛЬКО отдельную базу norde_python_test на localhost:27017.
+Базу сайта avtobaza они не удаляют. Не храни свои рабочие данные в norde_python_test.
+Порт 3101 должен быть свободен; сайт на порту 3000 может продолжать работать.
+Тестовые учётные записи и заявки создаются заново, поэтому прогон повторяемый.
+
+5. КОРОТКИЙ ПОКАЗ RED–GREEN
+Код теста: tests/tdd_demo/test_phone.py
+Ошибочная функция: tests/tdd_demo/phone_red.py
+Исправленная функция: norde/domain.py, normalize_phone
+
+Red — намеренно ожидается 1 failed:
+  $env:TDD_PHONE_RED="1"
+  .\.venv\Scripts\python.exe -m pytest tests/tdd_demo/test_phone.py -v
+Green — ожидается 1 passed:
+  Remove-Item Env:TDD_PHONE_RED
+  .\.venv\Scripts\python.exe -m pytest tests/tdd_demo/test_phone.py -v
+Сохранённые примеры результатов: docs/reports/red-green.
+Переменная меняет только импорт в учебном тесте; код приложения не подменяется.
+
+6. ГДЕ КАКИЕ ТЕСТЫ
+  tests/python/test_domain.py — 6 модульных случаев;
+  tests/python/test_api.py — 5 интеграционных случаев;
+  tests/python/test_browser.py — 4 сценария Selenium;
+  tests/python/test_load.py — 4 нагрузочных режима по 3 повтора;
+  tests/postman/test_collection.py — 15 HTTP-сценариев;
+  tests/tdd_demo/ — отдельный пример Red–Green.
+
+7. ПОКАЗ КОЛЛЕКЦИИ В POSTMAN
+Коллекция: docs/postman_collection.json (Import в Postman).
+Для ручного показа сначала запусти отдельный тестовый сервер:
+  .\.venv\Scripts\python.exe -m scripts.test_server
+Он пересоздаст только norde_python_test и будет слушать http://127.0.0.1:3101.
+Запусти коллекцию целиком через Collection Runner по порядку запросов.
+После показа останови тестовый сервер Ctrl+C перед запуском scripts.quality.
+Автоматический исполнитель использует Requests и проверяет HTTP-сценарии;
+он не исполняет JavaScript-песочницу Postman и не использует Newman.
+
+8. ЕСЛИ НУЖНО ПОСМОТРЕТЬ БАЗУ В COMPASS
+MongoDB Compass устанавливается отдельно по желанию.
+Подключение:
+  mongodb://127.0.0.1:27017/avtobaza?replicaSet=rs0&directConnection=true
+Сайт хранит данные в avtobaza, тесты — в norde_python_test.
+Виртуальное окружение и личная база в ZIP не вложены; они создаются при установке.

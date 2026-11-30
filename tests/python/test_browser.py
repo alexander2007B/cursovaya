@@ -44,16 +44,17 @@ def shot(d, name):
     d.execute_script('document.querySelectorAll("img").forEach(i=>i.loading="eager")')
     time.sleep(0.4)
     path = Path("docs/screenshots/coursework") / (name + ".png")
-    d.save_screenshot(str(path))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    assert d.save_screenshot(str(path)), "Screenshot was not saved"
     manifest = REPORT / "screenshots.json"
-    data = json.loads(manifest.read_text()) if manifest.exists() else {}
+    data = json.loads(manifest.read_text(encoding="utf-8")) if manifest.exists() else {}
     data[name] = {
         "at": datetime.now(timezone.utc).isoformat(),
         "url": d.current_url,
         "viewport": d.execute_script("return {width:innerWidth,height:innerHeight}"),
         "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
     }
-    manifest.write_text(json.dumps(data, ensure_ascii=False, indent=2))
+    manifest.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def test_public_pages_and_screenshots(browser):

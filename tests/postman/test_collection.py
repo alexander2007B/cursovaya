@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 import pytest, requests
 
 BASE = "http://127.0.0.1:3101"
-COLLECTION = json.loads(Path("docs/postman_collection.json").read_text())
+COLLECTION = json.loads(Path("docs/postman_collection.json").read_text(encoding="utf-8"))
 
 @pytest.fixture(scope="module")
 def state():

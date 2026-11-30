@@ -5,6 +5,8 @@ import shutil
 import subprocess
 import sys
 
+os.environ['PYTHONUTF8'] = '1'
+
 ROOT = Path(__file__).resolve().parents[1]
 PYTHON = ROOT / '.venv' / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
 

@@ -38,7 +38,7 @@ def seed(uri):
         {"$set": {"name": "Дмитрий"}},
     )
     root = Path(__file__).resolve().parents[1]
-    fleet = json.loads((root / "data/fleet.json").read_text())
+    fleet = json.loads((root / "data/fleet.json").read_text(encoding="utf-8"))
     for car in fleet:
         db.cars.update_one(
             {"plate": car["plate"]},
@@ -53,7 +53,7 @@ def seed(uri):
             },
             upsert=True,
         )
-    for old in json.loads((root / "data/legacy-fleet.json").read_text()):
+    for old in json.loads((root / "data/legacy-fleet.json").read_text(encoding="utf-8")):
         row = db.cars.find_one({k: old[k] for k in ["plate", "brand", "model"]})
         if row and str(row.get("image", "")).endswith(".svg"):
             fresh = next(c for c in fleet if c["plate"] == old["plate"])
