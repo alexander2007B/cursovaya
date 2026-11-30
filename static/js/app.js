@@ -1,3 +1,5 @@
+import { bindPhoneInputs, formatPhoneInput } from './phone.js';
+bindPhoneInputs();
 import {
   demoApi,
   exportDemo
@@ -164,6 +166,10 @@ dialog.addEventListener('cancel', e => {
 });
 
 function field(label, name, value = '', type = 'text', extra = '') {
+  if (type === 'tel') {
+    value = formatPhoneInput(value);
+    extra += ' inputmode="tel" autocomplete="tel-national" maxlength="18" pattern="\\+7 \\([0-9]{3}\\) [0-9]{3}-[0-9]{2}-[0-9]{2}" title="Введите номер в формате +7 (999) 123-45-67"';
+  }
   return `<label class="field"><span>${label}</span><input name="${name}" type="${type}" value="${esc(value)}" ${extra}></label>`;
 }
 

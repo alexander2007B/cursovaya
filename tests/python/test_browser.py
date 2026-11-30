@@ -2,6 +2,7 @@ import time, json, hashlib
 from datetime import datetime, timezone
 from pathlib import Path
 from selenium.webdriver.common.by import By
+from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.common.action_chains import ActionChains
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
@@ -117,6 +118,15 @@ def test_registration_consents_and_profile(browser):
         ("drivingExperience", "3"),
     ]:
         fill(d, name, value)
+    phone = find(d, "dialog [name=phone]")
+    assert phone.get_attribute("value") == "+7 (900) 222-33-44"
+    assert phone.get_attribute("maxlength") == "18"
+    phone.send_keys(Keys.END, "9999")
+    assert phone.get_attribute("value") == "+7 (900) 222-33-44"
+    phone.send_keys(Keys.BACKSPACE)
+    assert not d.execute_script("return arguments[0].checkValidity()", phone)
+    phone.send_keys("4")
+    assert d.execute_script("return arguments[0].checkValidity()", phone)
     for name in ["ageConfirmed", "licenseConfirmed", "termsAccepted"]:
         click(d, f"[name={name}]")
     assert not submit.is_enabled()
@@ -128,6 +138,7 @@ def test_registration_consents_and_profile(browser):
     )
     d.get(BASE + "/account")
     find(d, ".profile-card")
+    assert find(d, ".profile-card [name=phone]").get_attribute("value") == "+7 (900) 222-33-44"
     shot(d, "account")
     fill(d, "name", "Обновлённый Клиент")
     click(d, ".profile-card button")
