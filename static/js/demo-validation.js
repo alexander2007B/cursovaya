@@ -1,4 +1,4 @@
-export const LEGAL_VERSION = '2026-11-23.1';
+export const LEGAL_VERSION = '2026-12-01.1';
 export function canRent(b) {
   return b.ageConfirmed === true && b.licenseConfirmed === true && Number.isInteger(b.drivingExperience) && b.drivingExperience >= 1 && b.drivingExperience <= 80;
 }

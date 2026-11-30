@@ -52,7 +52,7 @@ def test_registration_records_and_password():
             drivingExperience=3,
             termsAccepted=True,
             personalDataConsent=True,
-            legalVersion="2026-11-23.1",
+            legalVersion="2026-12-01.1",
         )
         for key in ["termsAccepted", "personalDataConsent"]:
             call(s, "POST", "/api/auth/register", {**body, key: False}, 400)

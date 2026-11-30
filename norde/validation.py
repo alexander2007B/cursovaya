@@ -2,7 +2,7 @@ import re
 from datetime import datetime
 from .domain import AppError, normalize_phone, can_rent
 
-LEGAL_VERSION = "2026-11-23.1"
+LEGAL_VERSION = "2026-12-01.1"
 
 def check(condition, field, message="Проверьте заполнение полей"):
     if not condition:
