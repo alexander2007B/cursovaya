@@ -16,6 +16,9 @@ python app.py
 
 ## Полная версия с MongoDB
 
+[Ручной запуск на Windows с MongoDB без Docker](ЗАПУСК_И_ТЕСТЫ.txt). После настройки базы сервер запускается обычной командой `python app.py`. Ниже приведён дополнительный вариант через Docker.
+
+
 [Пошаговая установка на компьютер, запуск и MongoDB Compass](docs/LOCAL_SETUP.md). Быстрая настройка: `python scripts/local.py --setup`, затем `python scripts/local.py`.
 
 

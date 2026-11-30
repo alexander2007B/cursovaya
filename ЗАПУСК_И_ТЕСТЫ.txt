@@ -1,89 +1,144 @@
-NORDÉ — сайт и тесты для защиты курсового проекта
+NORDÉ — ручной запуск сайта и тестов на Windows
 
-БЫСТРЫЙ ЗАПУСК НА WINDOWS (двойным щелчком):
-  1_setup.bat — первая подготовка сайта и тестов;
-  2_start_site.bat — запуск сайта;
-  3_run_tests.bat — полный набор проверок.
-Перед этим установи Python 3.12, запусти Docker Desktop. Для Selenium нужен Google Chrome.
-Ниже — те же действия вручную и команды для показа Red–Green.
+Нужны Python 3.12, MongoDB Community Server 8.0 и MongoDB Shell (mongosh).
+Для Selenium нужен Google Chrome. Node.js и Docker для этого способа не нужны.
+Первую установку программ и зависимостей нужно выполнить заранее, с интернетом.
 
-1. ПОДГОТОВКА
-Нужны Python 3.12, запущенный Docker Desktop и Google Chrome для Selenium.
-При первой установке нужен интернет: pip скачивает библиотеки, Docker — MongoDB,
-а Selenium Manager — подходящий драйвер браузера. Git и Node.js не требуются.
-Открой PowerShell в этой папке, рядом с app.py.
+1. MONGODB БЕЗ DOCKER — ПЕРВАЯ НАСТРОЙКА
+Установи MongoDB Community Server 8.0 с официального сайта:
+https://www.mongodb.com/try/download/community
+В установщике оставь установку MongoDB как службы Windows.
+MongoDB Shell устанавливается отдельно:
+https://www.mongodb.com/try/download/shell
+MongoDB Compass — необязательная программа для просмотра базы.
 
-2. ЗАПУСК САЙТА С MONGODB
-Первый раз:
-  py -3.12 scripts/local.py --setup
-Запуск сайта:
-  py -3.12 scripts/local.py
-Адрес: http://localhost:3000
+Приложение использует транзакции, поэтому базе нужен replica set rs0.
+Открой Блокнот от имени администратора, затем файл конфигурации MongoDB.
+Для MongoDB 8.0 обычно это:
+  C:\Program Files\MongoDB\Server\8.0\bin\mongod.cfg
+Если сервер установлен в другое место, путь будет другим.
+Добавь в конец файла две строки, сохраняя два пробела перед replSetName:
+
+replication:
+  replSetName: rs0
+
+Если раздел replication уже есть, измени его, не создавая второй такой раздел.
+Остальные параметры не удаляй. bindIp оставь локальным: 127.0.0.1.
+Сохрани файл. Нажми Win+R, введи services.msc, найди MongoDB Server
+и нажми «Перезапустить». Для этой настройки нужны права администратора.
+Не запускай второй экземпляр MongoDB на уже занятом порту 27017.
+
+Открой MongoDB Shell (mongosh). В оболочке MongoDB выполни один раз:
+
+rs.initiate({_id:"rs0",members:[{_id:0,host:"127.0.0.1:27017"}]})
+
+Через несколько секунд проверь:
+
+db.hello().isWritablePrimary
+
+Ожидаемый ответ: true. Если это уже настроенная база и replica set rs0 работает,
+повторно инициализировать его не нужно. Если сервер отвечает, что replica set
+уже существует, сначала проверь состояние командой rs.status().
+Выйти из mongosh: exit
+
+2. PYTHON — ПЕРВАЯ ПОДГОТОВКА ПРОЕКТА
+Установи Python 3.12, отметив Add Python to PATH.
+Распакуй проект. Открой в VS Code папку, где лежат app.py и requirements.txt.
+Открой обычный терминал PowerShell в этой папке.
+Выполни команды по очереди:
+
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt -r requirements-test.txt
+.\.venv\Scripts\python.exe scripts/setup.py
+.\.venv\Scripts\python.exe -m norde.seed --allow-demo
+
+Первая команда создаёт отдельное окружение Python.
+Вторая устанавливает библиотеки сайта и тестов.
+setup.py создаёт .env с адресом местной базы и случайным ключом сессии,
+только если .env ещё нет. Можно открыть .env в VS Code и посмотреть настройки:
+
+APP_MODE=full
+APP_ENV=development
+PORT=3000
+MONGODB_URI=mongodb://127.0.0.1:27017/avtobaza?replicaSet=rs0&directConnection=true
+SESSION_SECRET=<созданный случайный ключ>
+
+Последняя команда добавляет учебные аккаунты и автомобили в MongoDB.
+Существующие заявки не удаляются, пароли существующих аккаунтов не сбрасываются.
+Если .env уже был, проверь, что он содержит именно локальные настройки.
+Активация .venv и изменение политики PowerShell не требуются.
+
+3. ЗАПУСК САЙТА
+MongoDB должна быть запущена как служба Windows.
+В терминале проекта выполни:
+
+.\.venv\Scripts\python.exe app.py
+
+Открой http://localhost:3000
+Не закрывай терминал, пока показываешь сайт. Остановка сервера: Ctrl+C.
+При следующих запусках повторять установку и загрузку начальных данных не нужно:
+достаточно работающей службы MongoDB и команды запуска app.py.
+
+Учебные аккаунты:
 Администратор: admin@avtobaza.test
 Менеджер: manager@avtobaza.test
 Клиент: client@avtobaza.test
-Учебный пароль для этих аккаунтов: Avtobaza2026!
-Остановка сайта: Ctrl+C. Docker Desktop оставляй запущенным.
-При следующих запусках выполняй только команду запуска сайта.
-Данные сохраняются в Docker volume, фотографии — в uploads.
-Твой существующий пароль повторная подготовка не сбрасывает.
+Учебный пароль: Avtobaza2026!
 
-3. УСТАНОВКА БИБЛИОТЕК ДЛЯ ТЕСТОВ
-В другом терминале, в этой же папке:
-  .\.venv\Scripts\python.exe -m pip install -r requirements-test.txt
-Активация .venv и смена политики PowerShell не нужны.
+4. ТЕСТЫ
+В другом терминале проекта:
 
-4. ПОЛНЫЙ ПРОГОН
-  .\.venv\Scripts\python.exe -m scripts.quality
-Скрипт сам запускает тестовый сервер на порту 3101 и останавливает его после проверок.
-Выполняются 15 функциональных случаев pytest, включая 4 Selenium;
-15 HTTP-сценариев коллекции Postman через Python Requests;
-4 нагрузочных режима, каждый по 3 повтора.
-Отчёты: docs/reports/python-final — TXT, JUnit XML и JSON.
-Selenium запускает Chrome без видимого окна (headless).
-Скриншоты Selenium: docs/screenshots/coursework.
-Ранее полученные результаты приложены; после нового запуска файлы обновятся.
+.\.venv\Scripts\python.exe -m scripts.quality
 
-Тесты пересоздают ТОЛЬКО отдельную базу norde_python_test на localhost:27017.
-Базу сайта avtobaza они не удаляют. Не храни свои рабочие данные в norde_python_test.
-Порт 3101 должен быть свободен; сайт на порту 3000 может продолжать работать.
-Тестовые учётные записи и заявки создаются заново, поэтому прогон повторяемый.
+Runner запускает отдельный тестовый сервер на порту 3101 и останавливает его
+после проверок. Используются 15 функциональных случаев pytest, включая 4 Selenium;
+15 HTTP-сценариев коллекции Postman через Python Requests; 4 нагрузочных режима
+по 3 повтора. Selenium работает без видимого окна (headless).
+Результаты: docs/reports/python-final
+Скриншоты: docs/screenshots/coursework
 
-5. КОРОТКИЙ ПОКАЗ RED–GREEN
+Тесты пересоздают ТОЛЬКО отдельную базу norde_python_test, а не базу сайта avtobaza.
+Не храни рабочие данные в norde_python_test. Порт 3101 должен быть свободен.
+Ранее полученные протоколы вложены; после нового прогона отчёты обновятся.
+
+5. RED–GREEN
 Код теста: tests/tdd_demo/test_phone.py
 Ошибочная функция: tests/tdd_demo/phone_red.py
 Исправленная функция: norde/domain.py, normalize_phone
 
 Red — намеренно ожидается 1 failed:
-  $env:TDD_PHONE_RED="1"
-  .\.venv\Scripts\python.exe -m pytest tests/tdd_demo/test_phone.py -v
+
+$env:TDD_PHONE_RED="1"
+.\.venv\Scripts\python.exe -m pytest tests/tdd_demo/test_phone.py -v
+
 Green — ожидается 1 passed:
-  Remove-Item Env:TDD_PHONE_RED
-  .\.venv\Scripts\python.exe -m pytest tests/tdd_demo/test_phone.py -v
-Сохранённые примеры результатов: docs/reports/red-green.
-Переменная меняет только импорт в учебном тесте; код приложения не подменяется.
 
-6. ГДЕ КАКИЕ ТЕСТЫ
-  tests/python/test_domain.py — 6 модульных случаев;
-  tests/python/test_api.py — 5 интеграционных случаев;
-  tests/python/test_browser.py — 4 сценария Selenium;
-  tests/python/test_load.py — 4 нагрузочных режима по 3 повтора;
-  tests/postman/test_collection.py — 15 HTTP-сценариев;
-  tests/tdd_demo/ — отдельный пример Red–Green.
+Remove-Item Env:TDD_PHONE_RED
+.\.venv\Scripts\python.exe -m pytest tests/tdd_demo/test_phone.py -v
 
-7. ПОКАЗ КОЛЛЕКЦИИ В POSTMAN
-Коллекция: docs/postman_collection.json (Import в Postman).
-Для ручного показа сначала запусти отдельный тестовый сервер:
-  .\.venv\Scripts\python.exe -m scripts.test_server
-Он пересоздаст только norde_python_test и будет слушать http://127.0.0.1:3101.
-Запусти коллекцию целиком через Collection Runner по порядку запросов.
-После показа останови тестовый сервер Ctrl+C перед запуском scripts.quality.
-Автоматический исполнитель использует Requests и проверяет HTTP-сценарии;
-он не исполняет JavaScript-песочницу Postman и не использует Newman.
+Примеры результатов сохранены в docs/reports/red-green.
+Переменная выбирает импорт в учебном тесте; приложение не подменяется.
 
-8. ЕСЛИ НУЖНО ПОСМОТРЕТЬ БАЗУ В COMPASS
-MongoDB Compass устанавливается отдельно по желанию.
-Подключение:
-  mongodb://127.0.0.1:27017/avtobaza?replicaSet=rs0&directConnection=true
-Сайт хранит данные в avtobaza, тесты — в norde_python_test.
-Виртуальное окружение и личная база в ZIP не вложены; они создаются при установке.
+6. POSTMAN
+Импортируй docs/postman_collection.json в Postman.
+Для ручного показа запусти в отдельном терминале тестовый сервер:
+
+.\.venv\Scripts\python.exe -m scripts.test_server
+
+Он пересоздаст только norde_python_test и откроет http://127.0.0.1:3101.
+В Postman запусти всю коллекцию через Collection Runner по порядку запросов.
+Останови сервер Ctrl+C перед запуском scripts.quality.
+Python-исполнитель коллекции использует Requests, а не Newman или песочницу Postman.
+
+7. ПРОСМОТР БАЗЫ
+В MongoDB Compass создай подключение:
+
+mongodb://127.0.0.1:27017/avtobaza?replicaSet=rs0&directConnection=true
+
+Данные сайта — в базе avtobaza, данные проверок — в norde_python_test.
+Данные MongoDB хранятся вне папки проекта. Загруженные изображения — в uploads.
+Перед переносом реальных данных сохраняй и базу MongoDB, и папку uploads.
+
+Файлы compose.yaml и scripts/local.py оставлены для необязательного запуска
+через Docker. В описанном выше способе они не используются: сервер MongoDB
+работает как обычная служба Windows, а сайт запускается командой python app.py.
