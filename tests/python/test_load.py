@@ -81,5 +81,5 @@ def test_catalog_load(encoding, connections):
     )
     (REPORT / f"load-{encoding}-{connections}.json").write_text(
         json.dumps(report, indent=2)
-    )
+    , encoding="utf-8")
     assert all(r["errors"] == 0 and r["p99_ms"] < 2000 for r in rounds), report

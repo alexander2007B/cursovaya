@@ -33,7 +33,7 @@ for source in (OUT/'manuals').glob('*.md'):
   else:d.add_paragraph(block)
  d.core_properties.author=json.loads((OUT/'title-data.json').read_text())['author'];d.core_properties.title=source.read_text().splitlines()[0][2:]
  dest=source.with_suffix('.docx');d.save(dest)
- # Reuse the font embedding already validated in the principal document.
+
  with zipfile.ZipFile(OUT/'Baev_NORDE_25-30.docx') as z:fonts={n:z.read(n) for n in z.namelist() if n=='word/fontTable.xml' or n=='word/_rels/fontTable.xml.rels' or n.startswith('word/fonts/')}
  with zipfile.ZipFile(dest) as z:files={n:z.read(n) for n in z.namelist()}
  files.update(fonts)

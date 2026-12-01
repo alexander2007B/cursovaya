@@ -2,6 +2,7 @@ import time, json, hashlib
 from datetime import datetime, timezone
 from pathlib import Path
 from selenium.webdriver.common.by import By
+from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.common.action_chains import ActionChains
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
@@ -44,16 +45,17 @@ def shot(d, name):
     d.execute_script('document.querySelectorAll("img").forEach(i=>i.loading="eager")')
     time.sleep(0.4)
     path = Path("docs/screenshots/coursework") / (name + ".png")
-    d.save_screenshot(str(path))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    assert d.save_screenshot(str(path)), "Screenshot was not saved"
     manifest = REPORT / "screenshots.json"
-    data = json.loads(manifest.read_text()) if manifest.exists() else {}
+    data = json.loads(manifest.read_text(encoding="utf-8")) if manifest.exists() else {}
     data[name] = {
         "at": datetime.now(timezone.utc).isoformat(),
         "url": d.current_url,
         "viewport": d.execute_script("return {width:innerWidth,height:innerHeight}"),
         "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
     }
-    manifest.write_text(json.dumps(data, ensure_ascii=False, indent=2))
+    manifest.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def test_public_pages_and_screenshots(browser):
@@ -116,6 +118,15 @@ def test_registration_consents_and_profile(browser):
         ("drivingExperience", "3"),
     ]:
         fill(d, name, value)
+    phone = find(d, "dialog [name=phone]")
+    assert phone.get_attribute("value") == "+7 (900) 222-33-44"
+    assert phone.get_attribute("maxlength") == "18"
+    phone.send_keys(Keys.END, "9999")
+    assert phone.get_attribute("value") == "+7 (900) 222-33-44"
+    phone.send_keys(Keys.BACKSPACE)
+    assert not d.execute_script("return arguments[0].checkValidity()", phone)
+    phone.send_keys("4")
+    assert d.execute_script("return arguments[0].checkValidity()", phone)
     for name in ["ageConfirmed", "licenseConfirmed", "termsAccepted"]:
         click(d, f"[name={name}]")
     assert not submit.is_enabled()
@@ -127,6 +138,7 @@ def test_registration_consents_and_profile(browser):
     )
     d.get(BASE + "/account")
     find(d, ".profile-card")
+    assert find(d, ".profile-card [name=phone]").get_attribute("value") == "+7 (900) 222-33-44"
     shot(d, "account")
     fill(d, "name", "Обновлённый Клиент")
     click(d, ".profile-card button")
@@ -147,7 +159,7 @@ def test_staff_and_modal(browser):
         ("maintenance", "maintenance"),
     ]:
         d.get(BASE + "/admin?tab=" + tab)
-        find(d, ".admin-content")
+        find(d, "#admin-body table")
         shot(d, name)
     d.get(BASE + "/admin?tab=fleet")
     click(d, ".panel-heading button.primary")
@@ -171,7 +183,7 @@ def test_upload_four_photos(browser):
     d.get(BASE + "/admin?tab=fleet")
     click(d, ".panel-heading button.primary")
     paths = [
-        str((Path("client/public/images") / n).resolve())
+        str((Path("static/images") / n).resolve())
         for n in ["bmw520.jpg", "bmw520-0.jpg", "bmw520-2.jpg", "cls-0.jpg"]
     ]
     upload = d.find_element(By.CSS_SELECTOR, "dialog input[type=file]")
