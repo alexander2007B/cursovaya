@@ -1,0 +1,1530 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>NORDÉ — разбор проекта</title><style>body{max-width:1100px;margin:32px auto;padding:0 20px;font:17px/1.6 system-ui;color:#17252e}h1{margin-top:48px}h2{border-top:1px solid #ccd9df;padding-top:24px}pre{background:#edf3f7;padding:18px;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.5 Consolas,monospace}table{border-collapse:collapse;width:100%;font-size:14px}td{border:1px solid #ccd9df;padding:9px;vertical-align:top;overflow-wrap:anywhere}tr:first-child{background:#edf3f7;font-weight:bold}@media print{body{font-size:11pt}pre{font-size:8pt}h1,h2,h3{break-after:avoid}}</style><body><h1>NORDÉ: разбор файлов проекта и тестов</h1><p>Практическая памятка для подготовки к защите. Основана на переносном ZIP site_mongodb_portable.zip, опубликованном в коммите 23659e0 ветки python-only. Сайт Flask/Python + настоящая MongoDB; Node.js для запуска не требуется. Памятка не меняет код проекта.</p><p>В Word используй Ctrl+F для поиска имени файла или теста. В HTML также работает Ctrl+F. В отдельном CSV перечислен каждый поставляемый файл, включая библиотеки и изображения. Генерируемые .env, .venv и файлы базы описаны отдельно: они появляются на ноутбуке и не входят в чистый ZIP.</p><h1>1. Как проходит действие пользователя</h1><p>Браузер открывает localhost:3000 → Flask выбирает шаблон → templates/base.html подключает static/js/app.js и CSS → JavaScript отправляет HTTP-запрос /api/... → norde/app.py проверяет сессию, роль, CSRF и данные → norde/domain.py применяет правила → PyMongo читает/записывает MongoDB → сервер возвращает JSON → интерфейс обновляет страницу.</p><p>Основной сайт: порт 3000 и база avtobaza. Тестовый сайт: порт 3101 и база norde_python_test. MongoDB: обычно порт 27017, набор реплик rs0. Данные не хранятся внутри Compass: Compass — клиент просмотра сервера. Файлы реальной базы находятся в portable-data.</p><h1>2. Инструменты и реальные границы проверок</h1><table><tr><td>Инструмент</td><td>Назначение</td></tr><tr><td>pytest</td><td>Запуск тестовых функций, параметризация, фикстуры, assert, отчёты. Через pytest выполняются все категории автоматических проверок.</td></tr><tr><td>Selenium + ChromeDriver + Chrome</td><td>Настоящий браузер, управление формами и элементами. По умолчанию headless, окно не отображается.</td></tr><tr><td>requests</td><td>HTTP-запросы API, коллекции и нагрузки.</td></tr><tr><td>Postman JSON</td><td>Формат описания 15 последовательных запросов. Python-исполнитель выполняет запросы и сравнивает HTTP-коды; приложение Postman/Newman и JS-проверки Postman автоматически не запускаются.</td></tr><tr><td>ThreadPoolExecutor</td><td>Параллельные потоки для конфликта двух броней и нагрузочных запросов.</td></tr><tr><td>PyMongo</td><td>Реальное подключение к MongoDB, чтение документов, транзакции; mongomock не используется.</td></tr></table><p>Основной набор: 6 параметризованных модульных случаев + 5 интеграционных + 4 Selenium = 15. Отдельно 15 HTTP-сценариев коллекции и 4 нагрузочных случая (12 пятиисекундных повторов). TDD не входит в стандартный testpaths. Без браузера основной этап содержит 11 проверок. Нагрузочный тест проверяет только каталог на локальном компьютере, не весь публичный сервис.</p><h1>3. Файлы запуска, сервера и интерфейса</h1><h2>app.py</h2><p>Точка входа переносного сайта. Подключает vendor, при --prepare создаёт .env и начальные записи, при обычном запуске создаёт Flask-приложение на 127.0.0.1:3000. Требует реальную локальную MongoDB и APP_MODE=full.</p><pre><code>import json
+import os
+import secrets
+import sys
+from portable_support import ROOT, configure
+
+configure()
+
+if __name__ == &#x27;__main__&#x27; and &#x27;--prepare&#x27; in sys.argv:
+    info = ROOT / &#x27;runtime&#x27; / &#x27;mongo-session.json&#x27;
+    port = json.loads(info.read_text(encoding=&#x27;utf-8&#x27;))[&#x27;port&#x27;] if info.exists() else 27017
+    env = ROOT / &#x27;.env&#x27;
+    if not env.exists():
+        env.write_text(f&#x27;APP_MODE=full\nAPP_ENV=development\nPORT=3000\nMONGODB_URI=mongodb://127.0.0.1:{port}/avtobaza?replicaSet=rs0&amp;directConnection=true\nSESSION_SECRET={secrets.token_hex(32)}\n&#x27;, encoding=&#x27;utf-8&#x27;)
+    from dotenv import load_dotenv
+    load_dotenv(env)
+    if os.environ.get(&#x27;APP_MODE&#x27;) != &#x27;full&#x27; or os.environ.get(&#x27;APP_ENV&#x27;) != &#x27;development&#x27;:
+        raise SystemExit(&#x27;Preparation requires APP_MODE=full and APP_ENV=development in .env.&#x27;)
+    from urllib.parse import urlsplit
+    uri = os.environ[&#x27;MONGODB_URI&#x27;]
+    parsed = urlsplit(uri)
+    if info.exists() and (parsed.port or 27017) != port:
+        raise SystemExit(&#x27;Existing .env uses another MongoDB port. Keep your old configuration; use a fresh portable folder or update MONGODB_URI explicitly.&#x27;)
+    if parsed.hostname not in {&#x27;localhost&#x27;, &#x27;127.0.0.1&#x27;}:
+        raise SystemExit(&#x27;Preparation only permits a local MongoDB server.&#x27;)
+    from norde.seed import seed
+    seed(uri)
+    from norde.app import create_app</code></pre><p>Выше начало файла; это выдержка, а не полная реализация. Ниже для важных функций сервера приведён отдельный указатель.</p><h2>portable_mongo.py</h2><p>Запускает собственный процесс mongod.exe, выбирает MongoDB 7 для Windows 10 и MongoDB 8 для Windows 11, инициализирует набор реплик rs0 и ждёт готовности PRIMARY. Хранит данные на диске и завершает только свой процесс.</p><p>Определения в файле: main.</p><pre><code>import argparse
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import time
+from portable_support import ROOT, choose_engine, configure
+
+configure()
+from pymongo import MongoClient
+from pymongo.errors import AutoReconnect, ConnectionFailure, OperationFailure
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument(&#x27;--port&#x27;, type=int, default=27017)
+    p.add_argument(&#x27;--binary&#x27;, type=Path)
+    p.add_argument(&#x27;--data-dir&#x27;, type=Path)
+    p.add_argument(&#x27;--qa-small-disk&#x27;, action=&#x27;store_true&#x27;)
+    args = p.parse_args()
+    if not 1024 &lt;= args.port &lt;= 65535:
+        raise SystemExit(&#x27;Use a port between 1024 and 65535.&#x27;)
+    with socket.socket() as sock:
+        if sock.connect_ex((&#x27;127.0.0.1&#x27;, args.port)) == 0:
+            raise SystemExit(f&#x27;Port {args.port} is already in use. No existing database was changed. Stop the old Docker MongoDB container or service before starting this portable server.&#x27;)
+    engine = choose_engine()
+    binary = (args.binary or ROOT / &#x27;runtime&#x27; / engine / &#x27;mongod.exe&#x27;).resolve()
+    if not binary.is_file():</code></pre><p>Выше начало файла; это выдержка, а не полная реализация. Ниже для важных функций сервера приведён отдельный указатель.</p><h2>portable_support.py</h2><p>Проверяет Windows/Python 3.14 x64, добавляет vendor в пути импорта и подключает каталог DLL. Это позволяет работать без установки библиотек через pip.</p><p>Определения в файле: choose_engine, configure.</p><pre><code>import os
+import platform
+import site
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+_DLL_HANDLES = []
+
+def choose_engine():
+    if os.name == &#x27;nt&#x27; and sys.getwindowsversion().build &lt; 22000:
+        return &#x27;mongodb7&#x27;
+    return &#x27;mongodb8&#x27;
+
+def configure():
+    os.environ[&#x27;PYTHONUTF8&#x27;] = &#x27;1&#x27;
+    if os.name != &#x27;nt&#x27;:
+        return
+    if sys.version_info[:2] != (3, 14) or (platform.machine().lower() not in {&#x27;amd64&#x27;, &#x27;x86_64&#x27;} or sys.maxsize &lt;= 2**32):
+        raise SystemExit(&#x27;This package requires standard Python 3.14 x64 on Windows 10/11.&#x27;)
+    vendor = ROOT / &#x27;vendor&#x27;
+    if not vendor.is_dir():
+        raise SystemExit(&#x27;The vendor folder is missing. Extract the complete project ZIP first.&#x27;)
+    sys.path.insert(0, str(vendor))
+    site.addsitedir(str(vendor))
+    old = os.environ.get(&#x27;PYTHONPATH&#x27;, &#x27;&#x27;)
+    os.environ[&#x27;PYTHONPATH&#x27;] = str(vendor) + (os.pathsep + old if old else &#x27;&#x27;)
+    if hasattr(os, &#x27;add_dll_directory&#x27;):</code></pre><p>Выше начало файла; это выдержка, а не полная реализация. Ниже для важных функций сервера приведён отдельный указатель.</p><h2>portable_tests.py</h2><p>Точка входа тестов переносного комплекта. Настраивает зависимости, адрес тестовой MongoDB, выбирает полный запуск, --no-browser или --tdd red/green.</p><pre><code>from portable_support import ROOT, configure
+configure()
+import argparse
+import os
+import json
+import runpy
+from pathlib import Path
+
+if __name__ == &#x27;__main__&#x27;:
+    parser = argparse.ArgumentParser()
+    parser.add_argument(&#x27;--no-browser&#x27;, action=&#x27;store_true&#x27;)
+    parser.add_argument(&#x27;--tdd&#x27;, choices=[&#x27;red&#x27;, &#x27;green&#x27;])
+    args = parser.parse_args()
+    os.chdir(ROOT)
+    if args.tdd:
+        if args.tdd == &#x27;red&#x27;:
+            os.environ[&#x27;TDD_PHONE_RED&#x27;] = &#x27;1&#x27;
+        else:
+            os.environ.pop(&#x27;TDD_PHONE_RED&#x27;, None)
+        import pytest
+        raise SystemExit(pytest.main([&#x27;tests/tdd_demo/test_phone.py&#x27;, &#x27;-v&#x27;]))
+    details = Path(__file__).resolve().parent / &#x27;runtime&#x27; / &#x27;mongo-session.json&#x27;
+    port = json.loads(details.read_text(encoding=&#x27;utf-8&#x27;))[&#x27;port&#x27;] if details.exists() else 27017
+    os.environ[&#x27;TEST_MONGODB_URI&#x27;] = f&#x27;mongodb://127.0.0.1:{port}/norde_python_test?replicaSet=rs0&amp;directConnection=true&#x27;
+    if args.no_browser:
+        os.environ[&#x27;NO_BROWSER&#x27;] = &#x27;1&#x27;
+    runpy.run_module(&#x27;scripts.quality&#x27;, run_name=&#x27;__main__&#x27;)</code></pre><h2>inspect_db.py</h2><p>Читает реальную MongoDB через PyMongo и показывает версию сервера, количество документов, примеры машин и аренд без печати паролей, email и телефонов.</p><pre><code>import json
+from portable_support import ROOT, configure
+configure()
+from dotenv import load_dotenv
+from pymongo import MongoClient
+from urllib.parse import urlsplit
+import os
+
+load_dotenv(ROOT / &#x27;.env&#x27;)
+uri = os.environ.get(&#x27;MONGODB_URI&#x27;, &#x27;&#x27;)
+if urlsplit(uri).hostname not in {&#x27;127.0.0.1&#x27;, &#x27;localhost&#x27;}:
+    raise SystemExit(&#x27;Prepare the local database first: py -3.14 app.py --prepare&#x27;)
+client = MongoClient(uri, serverSelectionTimeoutMS=5000)
+try:
+    db = client.get_default_database()
+    client.admin.command(&#x27;ping&#x27;)
+    print(&#x27;MongoDB:&#x27;, client.server_info()[&#x27;version&#x27;])
+    print(&#x27;Database:&#x27;, db.name)
+    for name in [&#x27;cars&#x27;, &#x27;users&#x27;, &#x27;rentals&#x27;, &#x27;maintenances&#x27;, &#x27;events&#x27;]:
+        print(name + &#x27;:&#x27;, db[name].count_documents({}))
+    cars = list(db.cars.find({}, {&#x27;brand&#x27;: 1, &#x27;model&#x27;: 1, &#x27;dailyRate&#x27;: 1, &#x27;mileage&#x27;: 1, &#x27;status&#x27;: 1}).sort(&#x27;brand&#x27;, 1).limit(5))
+    rentals = list(db.rentals.find({}, {&#x27;carName&#x27;: 1, &#x27;from&#x27;: 1, &#x27;to&#x27;: 1, &#x27;status&#x27;: 1, &#x27;returnMileage&#x27;: 1}).sort(&#x27;createdAt&#x27;, -1).limit(5))
+    print(&#x27;Cars:&#x27;, json.dumps(cars, ensure_ascii=False, default=str, indent=2))
+    print(&#x27;Recent rentals:&#x27;, json.dumps(rentals, ensure_ascii=False, default=str, indent=2))
+finally:
+    client.close()</code></pre><h2>norde/app.py</h2><p>Основной сервер Flask: маршруты HTTP API, подключение MongoDB, авторизация, роли, регистрация, аренда, транзакции, загрузка фотографий, экспорт и выдача HTML.</p><p>Определения в файле: utcnow, oid, safe, public_user, create_app, auth_limit, need_user, need_staff, need_admin, body, out, stamp, log, transaction, lock_car, overlapping, rental_view, sign_in, before, headers, app_error, duplicate, unknown, health, auth_session, register, login, logout, update_profile, cars, one_car, quote, book, rentals, change_rental, upload, overview, add_car, update_car, archive_car, maintenance, add_maintenance, users, change_role, export, images, fonts, uploads, legal_css, legal, page, run.</p><pre><code>import base64, csv, gzip, hashlib, io, json, os, re, secrets, threading, time
+from collections import defaultdict, deque
+from datetime import datetime, timezone
+from functools import wraps
+from pathlib import Path
+import bcrypt
+from bson import ObjectId
+from dotenv import load_dotenv
+from flask import (
+    Flask,
+    request,
+    jsonify,
+    session,
+    g,
+    render_template,
+    send_from_directory,
+    Response,
+)
+from PIL import Image, ImageOps, UnidentifiedImageError
+from pymongo import MongoClient, ReturnDocument
+from pymongo.errors import DuplicateKeyError
+from werkzeug.exceptions import HTTPException
+from .domain import AppError, calculate_quote, validate_transition, today, can_rent
+from . import validation as v
+from .sessions import MongoSessions
+
+ROOT = Path(__file__).resolve().parents[1]
+BLOCKING = [&quot;new&quot;, &quot;confirmed&quot;, &quot;active&quot;]</code></pre><p>Выше начало файла; это выдержка, а не полная реализация. Ниже для важных функций сервера приведён отдельный указатель.</p><h2>norde/domain.py</h2><p>Бизнес-правила без HTTP: расчёт стоимости, проверка дат, допустимые смены статусов, нормализация телефона и условия допуска к аренде.</p><p>Определения в файле: AppError, today, parse_date, calculate_quote, validate_transition, normalize_phone, can_rent, __init__.</p><pre><code>from datetime import datetime, date
+from zoneinfo import ZoneInfo
+import re
+
+class AppError(Exception):
+    def __init__(self, status, message, fields=None):
+        super().__init__(message)
+        self.status = status
+        self.message = message
+        self.fields = fields
+
+def today():
+    return datetime.now(ZoneInfo(&quot;Europe/Moscow&quot;)).date().isoformat()
+
+def parse_date(value):
+    try:
+        if not isinstance(value, str) or not re.fullmatch(r&quot;\d{4}-\d{2}-\d{2}&quot;, value):
+            raise ValueError()
+        return date.fromisoformat(value)
+    except ValueError:
+        raise AppError(400, &quot;Такой даты не существует&quot;) from None
+
+def calculate_quote(car, start, end, extras=None, now=None):
+    days = (parse_date(end) - parse_date(start)).days
+    if start &lt; (now or today()) or not 1 &lt;= days &lt;= 30:
+        raise AppError(
+            400, &quot;Аренда возможна от 1 до 30 суток, начиная с сегодняшнего дня&quot;
+        )
+    base = int(car[&quot;dailyRate&quot;] * days * (9 if days &gt;= 7 else 10) / 10 + 0.5)
+    extras = extras or {}
+    insurance = days * 600 if extras.get(&quot;insurance&quot;) else 0
+    seat = days * 300 if extras.get(&quot;childSeat&quot;) else 0
+    return dict(
+        days=days,
+        dailyRate=car[&quot;dailyRate&quot;],
+        base=base,
+        insurance=insurance,
+        childSeat=seat,
+        total=base + insurance + seat,
+        deposit=car.get(&quot;deposit&quot;, 0),
+    )
+
+def validate_transition(old, new, role):
+    allowed = {
+        &quot;new&quot;: [&quot;confirmed&quot;, &quot;cancelled&quot;],
+        &quot;confirmed&quot;: [&quot;active&quot;, &quot;cancelled&quot;],
+        &quot;active&quot;: [&quot;completed&quot;],
+        &quot;completed&quot;: [],
+        &quot;cancelled&quot;: [],
+    }
+    if new not in allowed.get(old, []) or (role == &quot;client&quot; and new != &quot;cancelled&quot;):
+        raise AppError(409, &quot;Этот переход статуса недоступен&quot;)
+
+def normalize_phone(value):
+    if not isinstance(value, str) or re.search(r&quot;[^\d+()\s-]&quot;, value):
+        raise AppError(400, &quot;Введите российский номер телефона&quot;)
+    digits = re.sub(r&quot;\D&quot;, &quot;&quot;, value)
+    if len(digits) == 11 and digits[0] in &quot;78&quot;:
+        digits = digits[1:]
+    if not re.fullmatch(r&quot;\d{10}&quot;, digits):
+        raise AppError(400, &quot;Введите 10 цифр номера после +7&quot;)
+    return &quot;+7&quot; + digits
+
+def can_rent(user):
+    return (
+        user.get(&quot;ageConfirmed&quot;) is True
+        and user.get(&quot;licenseConfirmed&quot;) is True
+        and type(user.get(&quot;drivingExperience&quot;)) is int
+        and 1 &lt;= user[&quot;drivingExperience&quot;] &lt;= 80
+    )</code></pre><h2>norde/validation.py</h2><p>Проверяет входные JSON-данные: разрешённые поля, обязательность, типы, длины, диапазоны чисел и данные регистрации, профиля, машины и брони.</p><p>Определения в файле: check, strict, text, integer, credentials, profile, car, booking.</p><pre><code>import re
+from datetime import datetime
+from .domain import AppError, normalize_phone, can_rent
+
+LEGAL_VERSION = &quot;2026-12-01.1&quot;
+
+def check(condition, field, message=&quot;Проверьте заполнение полей&quot;):
+    if not condition:
+        raise AppError(400, message, {field: [message]})
+
+def strict(data, allowed, required=()):
+    check(isinstance(data, dict), &quot;body&quot;)
+    for k in data:
+        check(k in allowed, k, &quot;Неизвестное поле&quot;)
+    for k in required:
+        check(k in data, k, &quot;Обязательное поле&quot;)
+    return data.copy()
+
+def text(data, k, lo, hi):
+    v = data.get(k)
+    check(isinstance(v, str), k)
+    v = v.strip()
+    check(lo &lt;= len(v) &lt;= hi, k)
+    data[k] = v
+
+def integer(data, k, lo, hi):
+    check(type(data.get(k)) is int and lo &lt;= data[k] &lt;= hi, k)</code></pre><p>Выше начало файла; это выдержка, а не полная реализация. Ниже для важных функций сервера приведён отдельный указатель.</p><h2>norde/sessions.py</h2><p>Хранит серверные сессии в коллекции python_sessions. В cookie находится подписанный идентификатор; на сервере используется его SHA-256. Проверяет срок действия и меняет идентификатор при необходимости.</p><p>Определения в файле: MongoSession, MongoSessions, __init__, key, signer, open_session, save_session, rotate.</p><pre><code>import hashlib, secrets
+from datetime import datetime, timedelta, timezone
+from flask.sessions import SessionInterface, SessionMixin
+from werkzeug.datastructures import CallbackDict
+from itsdangerous import TimestampSigner, BadSignature, SignatureExpired
+
+class MongoSession(CallbackDict, SessionMixin):
+    def __init__(self, data=None, sid=None):
+        super().__init__(data, lambda self: setattr(self, &quot;modified&quot;, True))
+        self.sid = sid or secrets.token_urlsafe(32)
+        self.modified = False
+
+class MongoSessions(SessionInterface):
+    session_class = MongoSession
+
+    def __init__(self, db):
+        self.store = db.python_sessions
+
+    @staticmethod
+    def key(sid):
+        return hashlib.sha256(sid.encode()).hexdigest()
+
+    def signer(self, app):
+        return TimestampSigner(app.secret_key, salt=&quot;norde-python-session&quot;)
+
+    def open_session(self, app, request):
+        cookie = request.cookies.get(&quot;avtobaza.sid&quot;)
+        if cookie:</code></pre><p>Выше начало файла; это выдержка, а не полная реализация. Ниже для важных функций сервера приведён отдельный указатель.</p><h2>norde/seed.py</h2><p>Загружает начальный автопарк и учебные аккаунты. Использует upsert для начальных данных; запуск подготовки не является очисткой пользовательских заявок.</p><p>Определения в файле: seed.</p><pre><code>import argparse, json, os
+from pathlib import Path
+from datetime import datetime, timezone
+import bcrypt
+from dotenv import load_dotenv
+from pymongo import MongoClient
+
+def seed(uri):
+    client = MongoClient(uri, tz_aware=True)
+    db = client.get_default_database()
+    now = datetime.now(timezone.utc)
+    hashed = bcrypt.hashpw(b&quot;Avtobaza2026!&quot;, bcrypt.gensalt(12)).decode()
+    for name, email, role in [
+        (&quot;Администратор&quot;, &quot;admin@avtobaza.test&quot;, &quot;admin&quot;),
+        (&quot;Дмитрий&quot;, &quot;manager@avtobaza.test&quot;, &quot;manager&quot;),
+        (&quot;Александр Баев&quot;, &quot;client@avtobaza.test&quot;, &quot;client&quot;),
+    ]:
+        db.users.update_one(
+            {&quot;email&quot;: email},
+            {
+                &quot;$setOnInsert&quot;: dict(
+                    name=name,
+                    email=email,
+                    role=role,
+                    phone=&quot;+79001234567&quot;,
+                    ageConfirmed=True,
+                    licenseConfirmed=True,
+                    drivingExperience=3,</code></pre><p>Выше начало файла; это выдержка, а не полная реализация. Ниже для важных функций сервера приведён отдельный указатель.</p><h2>norde/admin.py</h2><p>Вспомогательный инструмент создания первого администратора. Запрашивает пароль дважды, хеширует bcrypt и отказывается перезаписывать существующего администратора. Для подготовленного комплекта обычно не нужен.</p><pre><code>import argparse,getpass,os
+from datetime import datetime,timezone
+from pathlib import Path
+import bcrypt
+from dotenv import load_dotenv
+from pymongo import MongoClient
+from .validation import credentials,text
+from .domain import normalize_phone
+
+if __name__==&#x27;__main__&#x27;:
+    load_dotenv(Path(__file__).resolve().parents[1]/&#x27;.env&#x27;)
+    parser=argparse.ArgumentParser();parser.add_argument(&#x27;--email&#x27;,required=True);parser.add_argument(&#x27;--name&#x27;,required=True);parser.add_argument(&#x27;--phone&#x27;,required=True);args=parser.parse_args()
+    password=getpass.getpass(&#x27;Пароль нового администратора: &#x27;)
+    if password!=getpass.getpass(&#x27;Повторите пароль: &#x27;):raise SystemExit(&#x27;Пароли не совпадают&#x27;)
+    data=credentials({&#x27;email&#x27;:args.email,&#x27;password&#x27;:password});data[&#x27;name&#x27;]=args.name;text(data,&#x27;name&#x27;,2,80);phone=normalize_phone(args.phone)
+    client=MongoClient(os.environ[&#x27;MONGODB_URI&#x27;]);db=client.get_default_database()
+    try:
+        if db.users.count_documents({&#x27;role&#x27;:&#x27;admin&#x27;}):raise SystemExit(&#x27;Администратор уже существует. Назначайте роли через существующую учётную запись.&#x27;)
+        if db.users.find_one({&#x27;email&#x27;:data[&#x27;email&#x27;]}):raise SystemExit(&#x27;Email уже используется. Существующая запись не изменена.&#x27;)
+        now=datetime.now(timezone.utc)
+        db.users.insert_one({&#x27;email&#x27;:data[&#x27;email&#x27;],&#x27;name&#x27;:data[&#x27;name&#x27;],&#x27;phone&#x27;:phone,&#x27;role&#x27;:&#x27;admin&#x27;,&#x27;passwordHash&#x27;:bcrypt.hashpw(password.encode(),bcrypt.gensalt(12)).decode(),&#x27;ageConfirmed&#x27;:False,&#x27;licenseConfirmed&#x27;:False,&#x27;createdAt&#x27;:now,&#x27;updatedAt&#x27;:now})
+        print(&#x27;Первый администратор создан. Пароль и персональные данные не выводятся.&#x27;)
+    finally:client.close()</code></pre><h2>scripts/setup.py</h2><p>Создаёт стандартный локальный .env, если его нет. В переносном комплекте удобнее app.py --prepare, который также учитывает выбранный порт MongoDB.</p><pre><code>from pathlib import Path
+import secrets
+
+p = Path(__file__).resolve().parents[1] / &quot;.env&quot;
+if not p.exists():
+    p.write_text(
+        &quot;APP_MODE=full\nAPP_ENV=development\nPORT=3000\nMONGODB_URI=mongodb://127.0.0.1:27017/avtobaza?replicaSet=rs0&amp;directConnection=true\nSESSION_SECRET=&quot;
+        + secrets.token_hex(32)
+        + &quot;\n&quot;
+    , encoding=&quot;utf-8&quot;)
+print(&quot;Configuration ready:&quot;, p)</code></pre><h2>scripts/test_server.py</h2><p>Запускает изолированный Flask на 3101. Перед запуском очищает только базу norde_python_test и заново загружает начальные данные. Основную avtobaza не очищает.</p><pre><code>import os
+from urllib.parse import urlsplit
+from pymongo import MongoClient
+from norde.seed import seed
+from norde.app import create_app
+
+URI = os.environ.get(&quot;TEST_MONGODB_URI&quot;, &quot;mongodb://127.0.0.1:27017/norde_python_test?replicaSet=rs0&amp;directConnection=true&quot;)
+assert urlsplit(URI).hostname in {&quot;127.0.0.1&quot;, &quot;localhost&quot;}
+if __name__ == &quot;__main__&quot;:
+    c = MongoClient(URI)
+    assert c.get_default_database().name == &quot;norde_python_test&quot;
+    c.drop_database(&quot;norde_python_test&quot;)
+    c.close()
+    seed(URI)
+    app = create_app(
+        {
+            &quot;APP_MODE&quot;: &quot;full&quot;,
+            &quot;MONGODB_URI&quot;: URI,
+            &quot;SESSION_SECRET&quot;: &quot;isolated-python-test-secret-32-characters&quot;,
+            &quot;PRODUCTION&quot;: False,
+        }
+    )
+    app.run(host=&quot;127.0.0.1&quot;, port=3101, threaded=True, debug=False)</code></pre><h2>scripts/quality.py</h2><p>Оркестратор: проверяет порт 3101, записывает окружение, запускает тестовый сервер, затем pytest, коллекцию HTTP-сценариев и нагрузку. Сохраняет отчёты и останавливает дочерний сервер.</p><p>Определения в файле: git_value.</p><pre><code>from pathlib import Path
+import os, socket, subprocess, sys, time, json, platform
+from datetime import datetime, timezone
+import requests
+
+os.environ[&#x27;PYTHONUTF8&#x27;] = &#x27;1&#x27;
+
+def git_value(*args):
+    try:
+        result = subprocess.run([&#x27;git&#x27;, *args], cwd=Path(__file__).resolve().parents[1], text=True, encoding=&#x27;utf-8&#x27;, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False)
+        return result.stdout.strip() if result.returncode == 0 else None
+    except FileNotFoundError:
+        return None
+
+ROOT = Path(__file__).resolve().parents[1]
+os.chdir(ROOT)
+REPORT = ROOT / &quot;docs/reports/python-final&quot;
+REPORT.mkdir(parents=True, exist_ok=True)
+if __name__ == &quot;__main__&quot;:
+    with socket.socket() as s:
+        if s.connect_ex((&quot;127.0.0.1&quot;, 3101)) == 0:
+            raise SystemExit(
+                &quot;Stop the previous isolated test server on port 3101 first&quot;
+            )
+    environment = {
+        &quot;at&quot;: datetime.now(timezone.utc).isoformat(),
+        &quot;python&quot;: platform.python_version(),
+        &quot;sourceCommit&quot;: git_value(&quot;rev-parse&quot;, &quot;HEAD&quot;),</code></pre><p>Выше начало файла; это выдержка, а не полная реализация. Ниже для важных функций сервера приведён отдельный указатель.</p><h2>pytest.ini</h2><p>Настройка pytest: стандартный поиск в tests/python и регистрация маркера load. Поэтому Postman и TDD запускаются отдельными явными путями.</p><pre><code>[pytest]
+testpaths = tests/python
+markers =
+    load: local concurrent HTTP measurements, run separately</code></pre><h2>requirements.txt</h2><p>Зафиксированные зависимости сайта: Flask, PyMongo, bcrypt, python-dotenv, Gunicorn, Pillow, tzdata. Gunicorn предназначен для серверного размещения, обычный Windows-запуск использует Flask.</p><pre><code>Flask==3.1.3
+pymongo==4.20.2
+bcrypt==5.0.0
+python-dotenv==1.2.2
+gunicorn==27.0.1
+Pillow==13.0.0
+tzdata==2026.6</code></pre><h2>requirements-test.txt</h2><p>Зафиксированные инструменты тестирования: pytest, requests и selenium. В переносном ZIP уже находятся распакованные Windows-библиотеки.</p><pre><code>pytest==9.2.0
+requests==2.34.2
+selenium==4.54.0</code></pre><h2>templates/base.html</h2><p>Общий HTML-каркас Jinja: подключение CSS и JS, шапка, навигация, подвал, диалог и уведомления. Использует mode/page из Flask.</p><h2>templates/page.html</h2><p>Содержимое главной, каталога, карточки автомобиля, кабинета, админки и условий аренды. Выбирает разметку по page и наследует base.html.</p><h2>static/js/app.js</h2><p>Клиентская логика: отправка fetch-запросов с CSRF, формы, модальные окна, каталог, бронирование, профиль, админка, фотографии. В режиме full использует серверное API.</p><pre><code>import { bindPhoneInputs, formatPhoneInput } from &#x27;./phone.js&#x27;;
+bindPhoneInputs();
+import {
+  demoApi,
+  exportDemo
+} from &#x27;./demo-api.js&#x27;;
+import {
+  canRent,
+  LEGAL_VERSION
+} from &#x27;./demo-validation.js&#x27;;
+const $ = (s, root = document) =&gt; root.querySelector(s),
+  $$ = (s, root = document) =&gt; [...root.querySelectorAll(s)];
+const esc = v =&gt; String(v ?? &#x27;&#x27;).replace(/[&amp;&lt;&gt;&quot;&#x27;]/g, c =&gt; ({
+  &#x27;&amp;&#x27;: &#x27;&amp;amp;&#x27;,
+  &#x27;&lt;&#x27;: &#x27;&amp;lt;&#x27;,
+  &#x27;&gt;&#x27;: &#x27;&amp;gt;&#x27;,
+  &#x27;&quot;&#x27;: &#x27;&amp;quot;&#x27;,
+  &quot;&#x27;&quot;: &#x27;&amp;#39;&#x27;
+} [c]));
+const money = n =&gt; new Intl.NumberFormat(&#x27;ru-RU&#x27;, {
+  style: &#x27;currency&#x27;,
+  currency: &#x27;RUB&#x27;,
+  maximumFractionDigits: 0
+}).format(n || 0);</code></pre><h2>static/js/phone.js</h2><p>Маска российского номера: нормализация, отображение +7 (...) и обработчики ввода/вставки/удаления с ограничением длины.</p><pre><code>export function normalizeRussianPhone(value) {
+  if (typeof value !== &quot;string&quot; || /[^\d+()\s-]/.test(value))
+    throw new Error(&quot;Введите российский номер: +7 (XXX)-XXX-XX-XX&quot;);
+  let digits = value.replace(/\D/g, &quot;&quot;);
+  if (digits.length === 11 &amp;&amp; /^[78]/.test(digits)) digits = digits.slice(1);
+  if (!/^\d{10}$/.test(digits))
+    throw new Error(&quot;Введите 10 цифр номера после +7&quot;);
+  return &quot;+7&quot; + digits;
+}
+export function displayRussianPhone(value) {
+  try {
+    const d = normalizeRussianPhone(value).slice(2);
+    return `+7 (${d.slice(0, 3)})-${d.slice(3, 6)}-${d.slice(6, 8)}-${d.slice(8)}`;
+  } catch {
+    return &quot;&quot;;
+  }
+}
+
+export function formatPhoneInput(value) {
+  const raw = String(value || &#x27;&#x27;).trim();
+  let digits = raw.replace(/\D/g, &#x27;&#x27;);
+  if (raw.startsWith(&#x27;+7&#x27;) || (/^[78]/.test(digits) &amp;&amp; digits.length !== 10)) {
+    digits = digits.slice(1);
+  }</code></pre><h2>static/js/demo-api.js</h2><p>Сохранившийся альтернативный API деморежима с localStorage. При текущем APP_MODE=full брони обрабатывает сервер MongoDB, а не этот модуль. Импорт модуля сам по себе не означает выбор деморежима.</p><h2>static/js/demo-domain.js</h2><p>Клиентские правила альтернативного деморежима: стоимость и статусы. Не заменяет серверную проверку в norde/domain.py.</p><h2>static/js/demo-validation.js</h2><p>Общие клиентские проверки и данные юридических согласий; импортируется интерфейсом, несмотря на историческое имя demo. Сервер самостоятельно повторно проверяет входные данные.</p><h2>static/js/fleet.js</h2><p>Начальный автопарк/обновления фотографий для альтернативного клиентского деморежима. Серверная загрузка начальных машин идёт через Python и JSON в data.</p><h2>static/theme-init.js</h2><p>Скрипт первоначального применения темы; наличие файла не означает, что он подключён на каждой странице. Состав подключений смотри в HTML.</p><h2>data/fleet.json</h2><p>Основные начальные характеристики автомобилей для заполнения базы; после записи реальные изменения читаются из MongoDB.</p><h2>data/legacy-fleet.json</h2><p>Совместимые данные прежнего автопарка; вспомогательные начальные данные, не база текущих заявок.</p><h2>static/privacy.html</h2><p>Страница политики обработки персональных данных.</p><h2>static/terms.html</h2><p>Страница пользовательского соглашения.</p><h2>static/consent.html</h2><p>Страница согласия на обработку персональных данных.</p><h2>docs/postman_collection.json</h2><p>Коллекция Postman из 15 последовательных HTTP-сценариев с переменными baseUrl, токеном CSRF, идентификаторами машины и аренды.</p><h2>PORTABLE_VERIFICATION.json</h2><p>Зафиксированные сведения о проверке сборки автором комплекта. Не является отчётом сегодняшнего запуска на твоём ноутбуке.</p><h2>THIRD_PARTY_SOURCES.txt</h2><p>Официальные источники MongoDB и сторонних компонентов и сведения о лицензиях.</p><h2>ОТКРОЙ_СНАЧАЛА.txt</h2><p>Пошаговая инструкция запуска переносного комплекта, аккаунты, остановка, сохранение данных и смена порта.</p><h2>ТЕСТЫ.txt</h2><p>Инструкция запуска тестов и ограничения браузерного запуска.</p><h2>static/css/styles.css</h2><p>Базовые стили и сетки. Правила применяются по CSS-селекторам; более поздние подключения могут переопределять ранние.</p><pre><code>@import url(&quot;/fonts/fonts.css&quot;);
+:root {
+  font-family: &quot;Manrope&quot;, Arial, sans-serif;
+  color: #23342e;
+  background: #fbfcf9;</code></pre><h2>static/css/glass.css</h2><p>Полупрозрачные поверхности и эффекты. Правила применяются по CSS-селекторам; более поздние подключения могут переопределять ранние.</p><pre><code>:root {
+  --green: #171c23;
+  --lime: #e7efff;
+  --muted: #626a76;
+  --line: #e2e6ec;</code></pre><h2>static/css/themes.css</h2><p>Цветовые темы. Правила применяются по CSS-селекторам; более поздние подключения могут переопределять ранние.</p><pre><code>:root {
+  color-scheme: light;
+  --page: #fcffff;
+  --surface: #fcffff;
+  --glass: rgba(252, 255, 255, 0.84);</code></pre><h2>static/css/norde.css</h2><p>Оформление бренда NORDÉ. Правила применяются по CSS-селекторам; более поздние подключения могут переопределять ранние.</p><pre><code>.norde-symbol {
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+}</code></pre><h2>static/css/motion-edition.css</h2><p>Анимации и переходы. Правила применяются по CSS-селекторам; более поздние подключения могут переопределять ранние.</p><pre><code>.client-site {
+  --wash: #f0f5f8;
+  --ink: #15252d;
+  --line: #dce6ec;
+}</code></pre><h2>static/css/rental-edition.css</h2><p>Оформление страниц аренды. Правила применяются по CSS-селекторам; более поздние подключения могут переопределять ранние.</p><pre><code>.client-site .header {
+  position: sticky;
+  top: 12px;
+  z-index: 50;
+  height: 76px;</code></pre><h2>static/css/contact-footer.css</h2><p>Контакты и подвал. Правила применяются по CSS-селекторам; более поздние подключения могут переопределять ранние.</p><pre><code>.client-site footer.contact-footer {
+  margin-top: 40px;
+  padding: 0;
+  background: var(--page);
+  border-top: 1px solid var(--line);</code></pre><h2>static/css/navigation-edition.css</h2><p>Шапка и навигация. Правила применяются по CSS-селекторам; более поздние подключения могут переопределять ранние.</p><pre><code>:is(.client-site, .staff-site) .header {
+  position: sticky;
+  z-index: 50;
+  backdrop-filter: blur(24px) saturate(165%);
+  -webkit-backdrop-filter: blur(24px) saturate(165%);</code></pre><h2>static/css/car-photos.css</h2><p>Фотографии и галерея. Правила применяются по CSS-селекторам; более поздние подключения могут переопределять ранние.</p><pre><code>.photo-previews {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}</code></pre><h2>static/css/registration-consent.css</h2><p>Форма согласий при регистрации. Правила применяются по CSS-селекторам; более поздние подключения могут переопределять ранние.</p><pre><code>.registration-consent {
+  margin: 6px 0;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;</code></pre><h2>static/css/python-edition.css</h2><p>Дополнения интерфейса Flask-версии. Правила применяются по CSS-селекторам; более поздние подключения могут переопределять ранние.</p><pre><code>[hidden]{display:none!important}.header-actions&gt;span,.header-actions .account-link{display:inline-flex;align-items:center;gap:10px}#private-nav{display:contents}.catalog-toolbar{display:flex;align-items:center;justify-content:space-between;gap:20px;margin:24px 0}.catalog-toolbar .filters{display:flex;flex-wrap:wrap;gap:8px}.filter-button{border:1px solid var(--line);background:white;border-radius:30px;padding:12px 16px}.filter-button.active{background:#0797bf;color:white}.catalog-toolbar select{border:1px solid var(--line);border-radius:12px;padding:12px;background:white}.steps-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:28px}.admin-nav a{display:block;padding:14px 18px;border-</code></pre><h1>4. Главные обработчики сервера norde/app.py</h1><h2>utcnow()</h2><p>Время UTC для записей и событий.</p><pre><code>def utcnow():
+    return datetime.now(timezone.utc)</code></pre><h2>oid()</h2><p>Преобразование строки в MongoDB ObjectId с обработкой неправильного формата.</p><pre><code>def oid(value):
+    if not isinstance(value, str) or not re.fullmatch(&quot;[a-fA-F0-9]{24}&quot;, value):
+        raise AppError(400, &quot;Некорректный идентификатор&quot;)
+    return ObjectId(value)</code></pre><h2>safe()</h2><p>Преобразование MongoDB-значений в JSON-совместимые.</p><pre><code>def safe(value):
+    if isinstance(value, ObjectId):
+        return str(value)
+    if isinstance(value, datetime):
+        return value.isoformat().replace(&quot;+00:00&quot;, &quot;Z&quot;)
+    if isinstance(value, dict):
+        return {
+            k: safe(x)
+            for k, x in value.items()
+            if k not in [&quot;passwordHash&quot;, &quot;__v&quot;, &quot;lockVersion&quot;]
+        }
+    if isinstance(value, (list, tuple)):
+        return [safe(x) for x in value]
+    return value</code></pre><h2>public_user()</h2><p>Подготовка публичных данных пользователя без хеша пароля.</p><pre><code>def public_user(user):
+    if not user:
+        return None
+    return {
+        **{
+            k: user.get(k)
+            for k in [
+                &quot;name&quot;,
+                &quot;email&quot;,
+                &quot;phone&quot;,
+                &quot;role&quot;,
+                &quot;ageConfirmed&quot;,
+                &quot;licenseConfirmed&quot;,
+                &quot;drivingExperience&quot;,</code></pre><p>Выдержка: строки 71–84; полная функция заканчивается на строке 88.</p><h2>create_app()</h2><p>Создание и настройка Flask, базы, индексов, сессий и маршрутов.</p><pre><code>def create_app(config=None):
+    load_dotenv(ROOT / &quot;.env&quot;)
+    app = Flask(
+        __name__,
+        template_folder=str(ROOT / &quot;templates&quot;),
+        static_folder=str(ROOT / &quot;static&quot;),
+    )
+    app.config.update(
+        APP_MODE=os.getenv(&quot;APP_MODE&quot;, &quot;full&quot; if os.getenv(&quot;MONGODB_URI&quot;) else &quot;demo&quot;),
+        PRODUCTION=os.getenv(&quot;APP_ENV&quot;) == &quot;production&quot;,
+        MAX_CONTENT_LENGTH=6 * 1024 * 1024,
+    )
+    if config:
+        app.config.update(config)</code></pre><p>Выдержка: строки 90–103; полная функция заканчивается на строке 842.</p><h2>auth_limit()</h2><p>Ограничение частоты попыток аутентификации.</p><pre><code>    def auth_limit():
+        now = time.monotonic()
+        key = request.remote_addr
+        with limit_lock:
+            q = limiter[key]
+            while q and q[0] &lt; now - 900:
+                q.popleft()
+            if len(q) &gt;= 40:
+                raise AppError(429, &quot;Слишком много попыток. Повторите через 15 минут&quot;)
+            q.append(now)</code></pre><h2>need_user()</h2><p>Требование входа в аккаунт.</p><pre><code>    def need_user():
+        if not g.user:
+            raise AppError(401, &quot;Войдите в аккаунт&quot;)</code></pre><h2>need_staff()</h2><p>Допуск администратора/менеджера.</p><pre><code>    def need_staff():
+        need_user()
+        if g.user[&quot;role&quot;] not in [&quot;manager&quot;, &quot;admin&quot;]:
+            raise AppError(403, &quot;Доступ только для сотрудников&quot;)</code></pre><h2>need_admin()</h2><p>Допуск только администратора.</p><pre><code>    def need_admin():
+        need_user()
+        if g.user[&quot;role&quot;] != &quot;admin&quot;:
+            raise AppError(403, &quot;Доступ только для администратора&quot;)</code></pre><h2>body()</h2><p>Чтение входного JSON.</p><pre><code>    def body():
+        d = request.get_json(silent=True)
+        if not isinstance(d, dict):
+            raise AppError(400, &quot;Некорректный JSON&quot;)
+        return d</code></pre><h2>out()</h2><p>Формирование JSON-ответа и статуса.</p><pre><code>    def out(data, status=200):
+        return jsonify(safe(data)), status</code></pre><h2>stamp()</h2><p>Временные метки документа.</p><pre><code>    def stamp(d):
+        return {**d, &quot;createdAt&quot;: utcnow(), &quot;updatedAt&quot;: utcnow()}</code></pre><h2>log()</h2><p>Запись события аудита.</p><pre><code>    def log(action, entity, details, tx=None):
+        db.events.insert_one(
+            stamp(
+                dict(
+                    actor=g.user[&quot;_id&quot;],
+                    action=action,
+                    entity=str(entity),
+                    details=details,
+                )
+            ),
+            session=tx,
+        )</code></pre><h2>transaction()</h2><p>Выполнение операции внутри транзакции MongoDB.</p><pre><code>    def transaction(fn):
+        with client.start_session() as tx:
+            return tx.with_transaction(fn)</code></pre><h2>lock_car()</h2><p>Обновление документа машины внутри транзакции для согласования конкурентных операций.</p><pre><code>    def lock_car(car_id, tx):
+        car = db.cars.find_one_and_update(
+            {&quot;_id&quot;: car_id, &quot;archived&quot;: False},
+            {&quot;$inc&quot;: {&quot;lockVersion&quot;: 1}},
+            return_document=ReturnDocument.AFTER,
+            session=tx,
+        )
+        if not car:
+            raise AppError(404, &quot;Автомобиль не найден&quot;)
+        return car</code></pre><h2>overlapping()</h2><p>Условие пересечения аренд по датам и блокирующим статусам.</p><pre><code>    def overlapping(car_id, start, end):
+        return {
+            &quot;car&quot;: car_id,
+            &quot;status&quot;: {&quot;$in&quot;: BLOCKING},
+            &quot;from&quot;: {&quot;$lt&quot;: end},
+            &quot;to&quot;: {&quot;$gt&quot;: start},
+        }</code></pre><h2>rental_view()</h2><p>Подготовка представления аренды для клиента или сотрудника.</p><pre><code>    def rental_view(r, staff=False):
+        r = dict(r)
+        r[&quot;car&quot;] = db.cars.find_one(
+            {&quot;_id&quot;: r[&quot;car&quot;]},
+            {&quot;brand&quot;: 1, &quot;model&quot;: 1, &quot;image&quot;: 1, &quot;plate&quot;: 1, &quot;mileage&quot;: 1},
+        )
+        if staff:
+            r[&quot;user&quot;] = public_user(db.users.find_one({&quot;_id&quot;: r[&quot;user&quot;]}))
+        return r</code></pre><h2>sign_in()</h2><p>Запись идентификатора пользователя в сессию.</p><pre><code>    def sign_in(user):
+        app.session_interface.rotate(session)
+        session[&quot;userId&quot;] = str(user[&quot;_id&quot;])
+        session[&quot;csrf&quot;] = secrets.token_hex(32)
+        return {&quot;user&quot;: public_user(user), &quot;csrfToken&quot;: session[&quot;csrf&quot;]}</code></pre><h2>before()</h2><p>Общие проверки перед запросом, включая защиту изменяющих запросов.</p><pre><code>    @app.before_request
+    def before():
+        g.user = None
+        if mode == &quot;full&quot; and session.get(&quot;userId&quot;):
+            try:
+                g.user = db.users.find_one({&quot;_id&quot;: ObjectId(session[&quot;userId&quot;])})
+            except Exception:
+                g.user = None
+        if request.path.startswith(&quot;/api/&quot;):
+            if mode != &quot;full&quot; and request.path != &quot;/api/health&quot;:
+                raise AppError(503, &quot;Деморежим использует данные в браузере&quot;)
+            if mode == &quot;full&quot; and request.method not in [&quot;GET&quot;, &quot;HEAD&quot;, &quot;OPTIONS&quot;]:
+                token = request.headers.get(&quot;X-CSRF-Token&quot;, &quot;&quot;)
+                if (</code></pre><p>Выдержка: строки 224–237; полная функция заканчивается на строке 246.</p><h2>headers()</h2><p>Заголовки безопасности/ответа и сжатие там, где применимо.</p><pre><code>    @app.after_request
+    def headers(response):
+        response.headers[&quot;X-Content-Type-Options&quot;] = &quot;nosniff&quot;
+        response.headers[&quot;X-Frame-Options&quot;] = &quot;SAMEORIGIN&quot;
+        response.headers[&quot;Referrer-Policy&quot;] = &quot;strict-origin-when-cross-origin&quot;
+        response.headers[&quot;Content-Security-Policy&quot;] = (
+            &quot;default-src &#x27;self&#x27;; script-src &#x27;self&#x27;; style-src &#x27;self&#x27; &#x27;unsafe-inline&#x27;; img-src &#x27;self&#x27; data: blob:; font-src &#x27;self&#x27;; connect-src &#x27;self&#x27;; object-src &#x27;none&#x27;; base-uri &#x27;self&#x27;; frame-ancestors &#x27;self&#x27;&quot;
+        )
+        if request.path.startswith(&quot;/api/&quot;):
+            response.headers[&quot;Cache-Control&quot;] = &quot;no-store&quot;
+        if (
+            (
+                request.path.startswith(&quot;/api/cars&quot;)
+                or not request.path.startswith(&quot;/api/&quot;)</code></pre><p>Выдержка: строки 248–261; полная функция заканчивается на строке 273.</p><h2>app_error()</h2><p>Ожидаемая ошибка приложения → HTTP-ответ.</p><pre><code>    @app.errorhandler(AppError)
+    def app_error(e):
+        return out(
+            {&quot;message&quot;: e.message, **({&quot;fields&quot;: e.fields} if e.fields else {})},
+            e.status,
+        )</code></pre><h2>duplicate()</h2><p>Обработка конфликтов уникальных записей.</p><pre><code>    @app.errorhandler(DuplicateKeyError)
+    def duplicate(e):
+        return out(
+            {&quot;message&quot;: &quot;Такой email, госномер или номер записи уже используется&quot;}, 409
+        )</code></pre><h2>unknown()</h2><p>Обработка прочих исключений.</p><pre><code>    @app.errorhandler(Exception)
+    def unknown(e):
+        if isinstance(e, HTTPException):
+            return out({&quot;message&quot;: e.description}, e.code)
+        app.logger.exception(&quot;Request failed&quot;)
+        return out({&quot;message&quot;: &quot;Не удалось выполнить запрос. Попробуйте позже&quot;}, 500)</code></pre><h2>health()</h2><p>Проверка доступности сервера и базы.</p><pre><code>    @app.get(&quot;/api/health&quot;)
+    def health():
+        if mode == &quot;full&quot;:
+            db.command(&quot;ping&quot;)
+        return out(
+            {
+                &quot;status&quot;: &quot;ok&quot;,
+                &quot;database&quot;: &quot;connected&quot; if mode == &quot;full&quot; else &quot;browser-demo&quot;,
+                &quot;runtime&quot;: &quot;python&quot;,
+            }
+        )</code></pre><h2>auth_session()</h2><p>Текущий пользователь и CSRF-токен.</p><pre><code>    @app.get(&quot;/api/auth/session&quot;)
+    def auth_session():
+        if not session.get(&quot;csrf&quot;):
+            session[&quot;csrf&quot;] = secrets.token_hex(32)
+        return out({&quot;user&quot;: public_user(g.user), &quot;csrfToken&quot;: session[&quot;csrf&quot;]})</code></pre><h2>register()</h2><p>Валидация регистрации, согласия, bcrypt и запись пользователя.</p><pre><code>    @app.post(&quot;/api/auth/register&quot;)
+    def register():
+        auth_limit()
+        d = v.credentials(body(), True)
+        at = utcnow()
+        user = stamp(
+            {
+                k: d[k]
+                for k in [
+                    &quot;name&quot;,
+                    &quot;email&quot;,
+                    &quot;phone&quot;,
+                    &quot;ageConfirmed&quot;,
+                    &quot;licenseConfirmed&quot;,</code></pre><p>Выдержка: строки 313–326; полная функция заканчивается на строке 345.</p><h2>login()</h2><p>Проверка email/пароля и вход.</p><pre><code>    @app.post(&quot;/api/auth/login&quot;)
+    def login():
+        auth_limit()
+        d = v.credentials(body())
+        user = db.users.find_one({&quot;email&quot;: d[&quot;email&quot;]})
+        hashed = (
+            user[&quot;passwordHash&quot;]
+            if user
+            else &quot;$2b$12$LQv3c1yqBWVHxkd0LHAkCOYz6TtxA2dH2CAyXJv8cQ.j9NSmQpu3W&quot;
+        )
+        try:
+            valid = bcrypt.checkpw(d[&quot;password&quot;].encode(), hashed.encode())
+        except ValueError:
+            valid = False</code></pre><p>Выдержка: строки 347–360; полная функция заканчивается на строке 363.</p><h2>logout()</h2><p>Завершение сессии.</p><pre><code>    @app.post(&quot;/api/auth/logout&quot;)
+    def logout():
+        session.clear()
+        return out({&quot;ok&quot;: True})</code></pre><h2>update_profile()</h2><p>Изменение данных своего профиля.</p><pre><code>    @app.patch(&quot;/api/profile&quot;)
+    def update_profile():
+        need_user()
+        d = v.profile(body())
+        db.users.update_one(
+            {&quot;_id&quot;: g.user[&quot;_id&quot;]}, {&quot;$set&quot;: {**d, &quot;updatedAt&quot;: utcnow()}}
+        )
+        g.user.update(d)
+        return out({&quot;user&quot;: public_user(g.user)})</code></pre><h2>cars()</h2><p>Список машин с фильтрами и доступностью.</p><pre><code>    @app.get(&quot;/api/cars&quot;)
+    def cars():
+        q = request.args
+        category = q.get(&quot;category&quot;, &quot;all&quot;)
+        search = q.get(&quot;search&quot;, &quot;&quot;)
+        sort = q.get(&quot;sort&quot;, &quot;price&quot;)
+        v.check(category in [&quot;all&quot;, *CATEGORIES], &quot;category&quot;)
+        v.check(sort in [&quot;price&quot;, &quot;price-desc&quot;, &quot;year&quot;], &quot;sort&quot;)
+        v.check(len(search) &lt;= 80, &quot;search&quot;)
+        query = {&quot;archived&quot;: False}
+        if category != &quot;all&quot;:
+            query[&quot;category&quot;] = category
+        if search:
+            query[&quot;$or&quot;] = [</code></pre><p>Выдержка: строки 380–393; полная функция заканчивается на строке 431.</p><h2>one_car()</h2><p>Карточка одной машины.</p><pre><code>    @app.get(&quot;/api/cars/&lt;car_id&gt;&quot;)
+    def one_car(car_id):
+        car = db.cars.find_one({&quot;_id&quot;: oid(car_id), &quot;archived&quot;: False})
+        if not car:
+            raise AppError(404, &quot;Автомобиль не найден&quot;)
+        reservations = list(
+            db.rentals.find(
+                {
+                    &quot;car&quot;: car[&quot;_id&quot;],
+                    &quot;status&quot;: {&quot;$in&quot;: BLOCKING},
+                    &quot;to&quot;: {&quot;$gte&quot;: today()},
+                },
+                {&quot;_id&quot;: 0, &quot;from&quot;: 1, &quot;to&quot;: 1},
+            )</code></pre><p>Выдержка: строки 433–446; полная функция заканчивается на строке 448.</p><h2>quote()</h2><p>Расчёт цены через calculate_quote.</p><pre><code>    @app.post(&quot;/api/quote&quot;)
+    def quote():
+        d = v.booking(body())
+        car = db.cars.find_one({&quot;_id&quot;: oid(d[&quot;carId&quot;]), &quot;archived&quot;: False})
+        if not car:
+            raise AppError(404, &quot;Автомобиль не найден&quot;)
+        return out(
+            {
+                &quot;quote&quot;: calculate_quote(car, d[&quot;from&quot;], d[&quot;to&quot;], d[&quot;extras&quot;]),
+                &quot;available&quot;: car[&quot;status&quot;] == &quot;available&quot;
+                and not db.rentals.find_one(
+                    overlapping(car[&quot;_id&quot;], d[&quot;from&quot;], d[&quot;to&quot;])
+                ),
+            }</code></pre><p>Выдержка: строки 450–463; полная функция заканчивается на строке 464.</p><h2>book()</h2><p>Создание брони с проверками доступности и транзакцией.</p><pre><code>    @app.post(&quot;/api/rentals&quot;)
+    def book():
+        need_user()
+        if not can_rent(g.user):
+            raise AppError(403, &quot;Подтвердите возраст, права и стаж от 1 года в профиле&quot;)
+        d = v.booking(body())
+
+        def run(tx):
+            car = lock_car(oid(d[&quot;carId&quot;]), tx)
+            q = calculate_quote(car, d[&quot;from&quot;], d[&quot;to&quot;], d[&quot;extras&quot;])
+            if car[&quot;status&quot;] != &quot;available&quot; or db.rentals.find_one(
+                overlapping(car[&quot;_id&quot;], d[&quot;from&quot;], d[&quot;to&quot;]), session=tx
+            ):
+                raise AppError(</code></pre><p>Выдержка: строки 466–479; полная функция заканчивается на строке 498.</p><h2>rentals()</h2><p>Список доступных пользователю/сотруднику аренд.</p><pre><code>    @app.get(&quot;/api/rentals&quot;)
+    def rentals():
+        need_user()
+        return out(
+            {
+                &quot;rentals&quot;: [
+                    rental_view(r)
+                    for r in db.rentals.find({&quot;user&quot;: g.user[&quot;_id&quot;]}).sort(
+                        &quot;createdAt&quot;, -1
+                    )
+                ]
+            }
+        )</code></pre><h2>change_rental()</h2><p>Переход статуса, выдача/возврат, пробег и история.</p><pre><code>    @app.patch(&quot;/api/rentals/&lt;rental_id&gt;/status&quot;)
+    def change_rental(rental_id):
+        need_user()
+        d = v.strict(body(), {&quot;status&quot;, &quot;returnMileage&quot;}, {&quot;status&quot;})
+        v.check(
+            d[&quot;status&quot;] in [&quot;confirmed&quot;, &quot;active&quot;, &quot;completed&quot;, &quot;cancelled&quot;], &quot;status&quot;
+        )
+        if &quot;returnMileage&quot; in d:
+            v.integer(d, &quot;returnMileage&quot;, 0, 2000000)
+
+        def run(tx):
+            r = db.rentals.find_one({&quot;_id&quot;: oid(rental_id)}, session=tx)
+            if not r or (g.user[&quot;role&quot;] == &quot;client&quot; and r[&quot;user&quot;] != g.user[&quot;_id&quot;]):
+                raise AppError(404, &quot;Аренда не найдена&quot;)</code></pre><p>Выдержка: строки 514–527; полная функция заканчивается на строке 566.</p><h2>upload()</h2><p>Проверка и обработка загружаемых изображений через Pillow.</p><pre><code>    @app.post(&quot;/api/admin/photos&quot;)
+    def upload():
+        need_admin()
+        d = v.strict(body(), {&quot;data&quot;}, {&quot;data&quot;})
+        value = d[&quot;data&quot;]
+        v.check(
+            isinstance(value, str)
+            and len(value) &lt;= 5600000
+            and re.fullmatch(
+                r&quot;data:image/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+&quot;, value
+            ),
+            &quot;data&quot;,
+        )
+        try:</code></pre><p>Выдержка: строки 568–581; полная функция заканчивается на строке 608.</p><h2>overview()</h2><p>Сводные данные админки.</p><pre><code>    @app.get(&quot;/api/admin/overview&quot;)
+    def overview():
+        cs = list(db.cars.find({&quot;archived&quot;: False}))
+        rs = [rental_view(r, True) for r in db.rentals.find().sort(&quot;createdAt&quot;, -1)]
+        events = list(db.events.find().sort(&quot;createdAt&quot;, -1).limit(50))
+        for e in events:
+            e[&quot;actor&quot;] = (
+                public_user(db.users.find_one({&quot;_id&quot;: e.get(&quot;actor&quot;)}))
+                if e.get(&quot;actor&quot;)
+                else None
+            )
+        stats = dict(
+            cars=len(cs),
+            active=sum(r[&quot;status&quot;] == &quot;active&quot; for r in rs),</code></pre><p>Выдержка: строки 610–623; полная функция заканчивается на строке 628.</p><h2>add_car()</h2><p>Создание машины администратором.</p><pre><code>    @app.post(&quot;/api/admin/cars&quot;)
+    def add_car():
+        need_admin()
+        car = stamp({**v.car(body()), &quot;archived&quot;: False, &quot;lockVersion&quot;: 0})
+        car[&quot;_id&quot;] = db.cars.insert_one(car).inserted_id
+        log(&quot;Добавлен автомобиль&quot;, car[&quot;_id&quot;], car[&quot;brand&quot;] + &quot; &quot; + car[&quot;model&quot;])
+        return out({&quot;car&quot;: car}, 201)</code></pre><h2>update_car()</h2><p>Разрешённое редактирование машины.</p><pre><code>    @app.patch(&quot;/api/admin/cars/&lt;car_id&gt;&quot;)
+    def update_car(car_id):
+        d = v.car(body(), True, manager=g.user[&quot;role&quot;] != &quot;admin&quot;)
+
+        def run(tx):
+            car = lock_car(oid(car_id), tx)
+            if d.get(&quot;mileage&quot;, car[&quot;mileage&quot;]) &lt; car[&quot;mileage&quot;]:
+                raise AppError(400, &quot;Пробег нельзя уменьшать&quot;)
+            if (
+                d.get(&quot;status&quot;)
+                and d[&quot;status&quot;] != &quot;available&quot;
+                and db.rentals.find_one(
+                    {&quot;car&quot;: car[&quot;_id&quot;], &quot;status&quot;: {&quot;$in&quot;: BLOCKING}}, session=tx
+                )</code></pre><p>Выдержка: строки 638–651; полная функция заканчивается на строке 662.</p><h2>archive_car()</h2><p>Архивирование с сохранением связанных исторических данных.</p><pre><code>    @app.delete(&quot;/api/admin/cars/&lt;car_id&gt;&quot;)
+    def archive_car(car_id):
+        need_admin()
+
+        def run(tx):
+            car = lock_car(oid(car_id), tx)
+            if db.rentals.find_one(
+                {&quot;car&quot;: car[&quot;_id&quot;], &quot;status&quot;: {&quot;$in&quot;: BLOCKING}}, session=tx
+            ):
+                raise AppError(
+                    409, &quot;Нельзя убрать автомобиль с незавершёнными арендами&quot;
+                )
+            db.cars.update_one(
+                {&quot;_id&quot;: car[&quot;_id&quot;]},</code></pre><p>Выдержка: строки 664–677; полная функция заканчивается на строке 686.</p><h2>maintenance()</h2><p>Просмотр обслуживания.</p><pre><code>    @app.get(&quot;/api/admin/maintenance&quot;)
+    def maintenance():
+        rows = list(db.maintenances.find().sort(&quot;createdAt&quot;, -1).limit(200))
+        for r in rows:
+            r[&quot;car&quot;] = db.cars.find_one(
+                {&quot;_id&quot;: r[&quot;car&quot;]}, {&quot;brand&quot;: 1, &quot;model&quot;: 1, &quot;plate&quot;: 1}
+            )
+            r[&quot;author&quot;] = public_user(db.users.find_one({&quot;_id&quot;: r.get(&quot;author&quot;)}))
+        return out({&quot;records&quot;: rows})</code></pre><h2>add_maintenance()</h2><p>Запись осмотра/износа/пробега.</p><pre><code>    @app.post(&quot;/api/admin/maintenance&quot;)
+    def add_maintenance():
+        d = v.strict(
+            body(),
+            {&quot;carId&quot;, &quot;node&quot;, &quot;wear&quot;, &quot;mileage&quot;, &quot;note&quot;},
+            {&quot;carId&quot;, &quot;node&quot;, &quot;wear&quot;, &quot;mileage&quot;, &quot;note&quot;},
+        )
+        v.check(
+            d[&quot;node&quot;]
+            in [&quot;Двигатель&quot;, &quot;Тормоза&quot;, &quot;Подвеска&quot;, &quot;Шины&quot;, &quot;Кузов&quot;, &quot;Плановое ТО&quot;],
+            &quot;node&quot;,
+        )
+        v.integer(d, &quot;wear&quot;, 0, 100)
+        v.integer(d, &quot;mileage&quot;, 0, 2000000)</code></pre><p>Выдержка: строки 698–711; полная функция заканчивается на строке 729.</p><h2>users()</h2><p>Список пользователей для администратора.</p><pre><code>    @app.get(&quot;/api/admin/users&quot;)
+    def users():
+        need_admin()
+        return out(
+            {&quot;users&quot;: [public_user(u) for u in db.users.find().sort(&quot;createdAt&quot;, -1)]}
+        )</code></pre><h2>change_role()</h2><p>Изменение роли с проверкой прав.</p><pre><code>    @app.patch(&quot;/api/admin/users/&lt;user_id&gt;&quot;)
+    def change_role(user_id):
+        need_admin()
+        d = v.strict(body(), {&quot;role&quot;}, {&quot;role&quot;})
+        v.check(d[&quot;role&quot;] in [&quot;client&quot;, &quot;manager&quot;, &quot;admin&quot;], &quot;role&quot;)
+        uid = oid(user_id)
+        if uid == g.user[&quot;_id&quot;]:
+            raise AppError(400, &quot;Нельзя изменить собственную роль&quot;)
+        u = db.users.find_one_and_update(
+            {&quot;_id&quot;: uid},
+            {&quot;$set&quot;: {&quot;role&quot;: d[&quot;role&quot;], &quot;updatedAt&quot;: utcnow()}},
+            return_document=ReturnDocument.AFTER,
+        )
+        if not u:</code></pre><p>Выдержка: строки 738–751; полная функция заканчивается на строке 754.</p><h2>export()</h2><p>CSV-выгрузка данных.</p><pre><code>    @app.get(&quot;/api/admin/export&quot;)
+    def export():
+        rows = [
+            [
+                &quot;Номер&quot;,
+                &quot;Клиент&quot;,
+                &quot;Email&quot;,
+                &quot;Автомобиль&quot;,
+                &quot;С&quot;,
+                &quot;По&quot;,
+                &quot;Статус&quot;,
+                &quot;Стоимость, руб.&quot;,
+            ]
+        ]</code></pre><p>Выдержка: строки 756–769; полная функция заканчивается на строке 799.</p><h2>images()</h2><p>Выдача локальных изображений.</p><pre><code>    @app.get(&quot;/images/&lt;path:name&gt;&quot;)
+    def images(name):
+        return send_from_directory(ROOT / &quot;static/images&quot;, name)</code></pre><h2>fonts()</h2><p>Выдача локальных шрифтов.</p><pre><code>    @app.get(&quot;/fonts/&lt;path:name&gt;&quot;)
+    def fonts(name):
+        return send_from_directory(ROOT / &quot;static/fonts&quot;, name)</code></pre><h2>uploads()</h2><p>Выдача загруженных изображений.</p><pre><code>    @app.get(&quot;/uploads/&lt;path:name&gt;&quot;)
+    def uploads(name):
+        return send_from_directory(ROOT / &quot;uploads&quot;, name)</code></pre><h2>legal_css()</h2><p>Выдача оформления юридических страниц.</p><pre><code>    @app.get(&quot;/legal.css&quot;)
+    def legal_css():
+        return send_from_directory(ROOT / &quot;static&quot;, &quot;legal.css&quot;)</code></pre><h2>legal()</h2><p>Выдача разрешённых юридических документов.</p><pre><code>    @app.get(&quot;/&lt;name&gt;.html&quot;)
+    def legal(name):
+        if name not in [&quot;privacy&quot;, &quot;terms&quot;, &quot;consent&quot;]:
+            raise AppError(404, &quot;Страница не найдена&quot;)
+        return send_from_directory(ROOT / &quot;static&quot;, name + &quot;.html&quot;)</code></pre><h2>page()</h2><p>Рендеринг HTML-страницы Jinja.</p><pre><code>    @app.get(&quot;/&quot;)
+    @app.get(&quot;/catalog&quot;)
+    @app.get(&quot;/conditions&quot;)
+    @app.get(&quot;/account&quot;)
+    @app.get(&quot;/admin&quot;)
+    @app.get(&quot;/cars/&lt;car_id&gt;&quot;)
+    def page(car_id=None):
+        page = &quot;car&quot; if car_id else (request.path.strip(&quot;/&quot;) or &quot;home&quot;)
+        return render_template(
+            &quot;page.html&quot;,
+            page=page,
+            mode=mode,
+            user=public_user(g.user),
+            categories=CATEGORIES,</code></pre><p>Выдержка: строки 823–836; полная функция заканчивается на строке 840.</p><h2>run()</h2><p>Вспомогательная функция обработчика.</p><pre><code>        def run(tx):
+            car = lock_car(oid(d[&quot;carId&quot;]), tx)
+            q = calculate_quote(car, d[&quot;from&quot;], d[&quot;to&quot;], d[&quot;extras&quot;])
+            if car[&quot;status&quot;] != &quot;available&quot; or db.rentals.find_one(
+                overlapping(car[&quot;_id&quot;], d[&quot;from&quot;], d[&quot;to&quot;]), session=tx
+            ):
+                raise AppError(
+                    409, &quot;Автомобиль недоступен на эти даты. Выберите другой период&quot;
+                )
+            r = stamp(
+                dict(
+                    number=&quot;AB-&quot; + secrets.token_hex(4).upper(),
+                    user=g.user[&quot;_id&quot;],
+                    car=car[&quot;_id&quot;],</code></pre><p>Выдержка: строки 473–486; полная функция заканчивается на строке 496.</p><h2>run()</h2><p>Вспомогательная функция обработчика.</p><pre><code>        def run(tx):
+            r = db.rentals.find_one({&quot;_id&quot;: oid(rental_id)}, session=tx)
+            if not r or (g.user[&quot;role&quot;] == &quot;client&quot; and r[&quot;user&quot;] != g.user[&quot;_id&quot;]):
+                raise AppError(404, &quot;Аренда не найдена&quot;)
+            car = lock_car(r[&quot;car&quot;], tx)
+            r = db.rentals.find_one({&quot;_id&quot;: r[&quot;_id&quot;]}, session=tx)
+            validate_transition(r[&quot;status&quot;], d[&quot;status&quot;], g.user[&quot;role&quot;])
+            if d[&quot;status&quot;] == &quot;confirmed&quot; and car[&quot;status&quot;] != &quot;available&quot;:
+                raise AppError(409, &quot;Автомобиль недоступен&quot;)
+            if d[&quot;status&quot;] == &quot;active&quot;:
+                if (
+                    car[&quot;status&quot;] != &quot;available&quot;
+                    or r[&quot;from&quot;] &gt; today()
+                    or r[&quot;to&quot;] &lt;= today()</code></pre><p>Выдержка: строки 524–537; полная функция заканчивается на строке 564.</p><h2>run()</h2><p>Вспомогательная функция обработчика.</p><pre><code>        def run(tx):
+            car = lock_car(oid(car_id), tx)
+            if d.get(&quot;mileage&quot;, car[&quot;mileage&quot;]) &lt; car[&quot;mileage&quot;]:
+                raise AppError(400, &quot;Пробег нельзя уменьшать&quot;)
+            if (
+                d.get(&quot;status&quot;)
+                and d[&quot;status&quot;] != &quot;available&quot;
+                and db.rentals.find_one(
+                    {&quot;car&quot;: car[&quot;_id&quot;], &quot;status&quot;: {&quot;$in&quot;: BLOCKING}}, session=tx
+                )
+            ):
+                raise AppError(
+                    409, &quot;Сначала отмените ожидающие заявки и завершите активную аренду&quot;
+                )</code></pre><p>Выдержка: строки 642–655; полная функция заканчивается на строке 660.</p><h2>run()</h2><p>Вспомогательная функция обработчика.</p><pre><code>        def run(tx):
+            car = lock_car(oid(car_id), tx)
+            if db.rentals.find_one(
+                {&quot;car&quot;: car[&quot;_id&quot;], &quot;status&quot;: {&quot;$in&quot;: BLOCKING}}, session=tx
+            ):
+                raise AppError(
+                    409, &quot;Нельзя убрать автомобиль с незавершёнными арендами&quot;
+                )
+            db.cars.update_one(
+                {&quot;_id&quot;: car[&quot;_id&quot;]},
+                {&quot;$set&quot;: {&quot;archived&quot;: True, &quot;updatedAt&quot;: utcnow()}},
+                session=tx,
+            )
+            log(</code></pre><p>Выдержка: строки 668–681; полная функция заканчивается на строке 683.</p><h2>run()</h2><p>Вспомогательная функция обработчика.</p><pre><code>        def run(tx):
+            car = lock_car(oid(d[&quot;carId&quot;]), tx)
+            if d[&quot;mileage&quot;] &lt; car[&quot;mileage&quot;]:
+                raise AppError(400, &quot;Пробег осмотра не может быть меньше текущего&quot;)
+            db.cars.update_one(
+                {&quot;_id&quot;: car[&quot;_id&quot;]},
+                {&quot;$set&quot;: {&quot;mileage&quot;: d[&quot;mileage&quot;], &quot;updatedAt&quot;: utcnow()}},
+                session=tx,
+            )
+            r = stamp({**d, &quot;car&quot;: car[&quot;_id&quot;], &quot;author&quot;: g.user[&quot;_id&quot;]})
+            r.pop(&quot;carId&quot;)
+            r[&quot;_id&quot;] = db.maintenances.insert_one(r, session=tx).inserted_id
+            log(&quot;Технический осмотр&quot;, car[&quot;_id&quot;], d[&quot;node&quot;], tx)
+            return r</code></pre><h1>5. Каждый тест: что делает и что означает код</h1><h2>tests/postman/test_collection.py</h2><p>Тестовый модуль pytest. Далее отдельно разобраны реальные функции и приведён их код.</p><p>state(): Создаёт HTTP-сессию и переменные коллекции на актуальную дату.</p><h3>test_postman_http_scenario</h3><p>Для каждого пункта JSON-коллекции подставляет переменные, отправляет реальный HTTP-запрос и сравнивает код ответа с ожидаемым. Передаёт cookies, CSRF, ID автомобиля и аренды между шагами. JavaScript Postman не исполняется.</p><pre><code>@pytest.mark.parametrize(&quot;item&quot;, COLLECTION[&quot;item&quot;], ids=lambda item: item[&quot;name&quot;])
+def test_postman_http_scenario(item, state):
+    s, values = state
+
+    def expand(value):
+        return re.sub(r&quot;\{\{(\w+)\}\}&quot;, lambda m: str(values.get(m[1], m[0])), value)
+
+    request = item[&quot;request&quot;]
+    method = request[&quot;method&quot;]
+    url = request[&quot;url&quot;]
+    url = url[&quot;raw&quot;] if isinstance(url, dict) else url
+    payload = json.loads(expand(request[&quot;body&quot;][&quot;raw&quot;])) if &quot;body&quot; in request else None
+    response = s.request(
+        method,
+        expand(url),
+        json=payload,
+        headers={&quot;X-CSRF-Token&quot;: values[&quot;csrfToken&quot;]},
+        timeout=10,
+    )
+    expected = int(re.search(r&quot;HTTP (\d+)&quot;, item[&quot;event&quot;][0][&quot;script&quot;][&quot;exec&quot;][0])[1])
+    assert response.status_code == expected, (
+        item[&quot;name&quot;],
+        response.status_code,
+        response.text,
+    )
+    data = response.json()
+    if &quot;csrfToken&quot; in data:
+        values[&quot;csrfToken&quot;] = data[&quot;csrfToken&quot;]
+    if item[&quot;name&quot;].startswith(&quot;03 &quot;):
+        values[&quot;carId&quot;] = next(
+            c[&quot;_id&quot;] for c in data[&quot;cars&quot;] if c[&quot;status&quot;] == &quot;available&quot;
+        )
+    if &quot;rental&quot; in data:
+        values[&quot;rentalId&quot;] = data[&quot;rental&quot;][&quot;_id&quot;]</code></pre><h3>Как читать проверки этого файла</h3><p>assert условие: если условие ложно, тест падает. with pytest.raises(AppError): ошибка ожидается, её отсутствие — провал. @pytest.mark.parametrize запускает одну функцию для каждого набора данных. @pytest.fixture готовит ресурсы и убирает их после yield. WebDriverWait ожидает условие в браузере, а не просто выполняет нажатие без проверки результата.</p><h2>tests/python/conftest.py</h2><p>Фикстура browser создаёт ChromeDriver, настраивает Chrome headless и закрывает браузер после теста. BASE по умолчанию 127.0.0.1:3101; внешние хосты запрещены. REPORT задаёт каталог результатов.</p><pre><code>import os, shutil
+from pathlib import Path
+import pytest
+from selenium import webdriver
+from selenium.webdriver.chrome.options import Options
+
+BASE = os.environ.get(&quot;TEST_BASE_URL&quot;, &quot;http://127.0.0.1:3101&quot;)
+from urllib.parse import urlparse
+
+if urlparse(BASE).hostname not in {&quot;127.0.0.1&quot;, &quot;localhost&quot;}:
+    raise RuntimeError(&quot;Test mutations and load require the isolated local server&quot;)
+REPORT = Path(&quot;docs/reports/python-final&quot;)
+REPORT.mkdir(parents=True, exist_ok=True)
+
+
+@pytest.fixture
+def browser():
+    options = Options()
+    options.page_load_strategy = &quot;eager&quot;
+    binary = (
+        os.environ.get(&quot;CHROMIUM_PATH&quot;)
+        or shutil.which(&quot;chromium&quot;)
+        or shutil.which(&quot;google-chrome&quot;)
+    )
+    if binary:
+        options.binary_location = binary
+    for arg in [
+        &quot;--headless=new&quot;,
+        &quot;--no-sandbox&quot;,
+        &quot;--disable-dev-shm-usage&quot;,
+        &quot;--window-size=1440,1000&quot;,
+    ]:
+        options.add_argument(arg)
+    driver = webdriver.Chrome(options=options)
+    yield driver
+    driver.quit()</code></pre><h3>Как читать проверки этого файла</h3><p>assert условие: если условие ложно, тест падает. with pytest.raises(AppError): ошибка ожидается, её отсутствие — провал. @pytest.mark.parametrize запускает одну функцию для каждого набора данных. @pytest.fixture готовит ресурсы и убирает их после yield. WebDriverWait ожидает условие в браузере, а не просто выполняет нажатие без проверки результата.</p><h2>tests/python/test_api.py</h2><p>Тестовый модуль pytest. Далее отдельно разобраны реальные функции и приведён их код.</p><p>session(): Создаёт HTTP-сессию и получает CSRF; при указанной роли входит учебной учётной записью.</p><p>call(): Выполняет запрос, проверяет HTTP-код, возвращает JSON.</p><p>actors(): Фикстура трёх ролей: admin, manager, client. Закрывает HTTP-сессии после теста.</p><p>dates(): Формирует актуальные даты по московскому времени; offset сдвигает период.</p><h3>test_registration_records_and_password</h3><p>Отказывает без каждого обязательного согласия; успешная регистрация возвращает роль client; пароль не раскрывается в ответе, хранится bcrypt-хеш; версия и время согласия записаны в MongoDB.</p><pre><code>def test_registration_records_and_password():
+    with session() as s:
+        email = f&quot;pytest{time.time_ns()}@example.test&quot;
+        body = dict(
+            name=&quot;Pytest Клиент&quot;,
+            email=email,
+            phone=&quot;+79002223344&quot;,
+            password=&quot;Pytest2026!&quot;,
+            ageConfirmed=True,
+            licenseConfirmed=True,
+            drivingExperience=3,
+            termsAccepted=True,
+            personalDataConsent=True,
+            legalVersion=&quot;2026-12-01.1&quot;,
+        )
+        for key in [&quot;termsAccepted&quot;, &quot;personalDataConsent&quot;]:
+            call(s, &quot;POST&quot;, &quot;/api/auth/register&quot;, {**body, key: False}, 400)
+        result = call(s, &quot;POST&quot;, &quot;/api/auth/register&quot;, body, 201)
+        assert (
+            result[&quot;user&quot;][&quot;role&quot;] == &quot;client&quot; and &quot;passwordHash&quot; not in result[&quot;user&quot;]
+        )
+        saved = DATABASE.users.find_one({&quot;email&quot;: email})
+        assert saved[&quot;passwordHash&quot;] != body[&quot;password&quot;] and saved[
+            &quot;passwordHash&quot;
+        ].startswith(&quot;$2&quot;)
+        assert (
+            saved[&quot;legal&quot;][&quot;consentVersion&quot;] == body[&quot;legalVersion&quot;]
+            and saved[&quot;legal&quot;][&quot;consentAcceptedAt&quot;]
+        )</code></pre><h3>test_rental_lifecycle_and_history</h3><p>Проверяет создание аренды, ограничения ролей и порядка статусов, отказ при уменьшении пробега, завершение с допустимым пробегом и четыре записи истории в ответе и MongoDB.</p><pre><code>def test_rental_lifecycle_and_history(actors):
+    admin, manager, client = actors
+    car = next(
+        c for c in call(client, &quot;GET&quot;, &quot;/api/cars&quot;)[&quot;cars&quot;] if c[&quot;brand&quot;] == &quot;Audi&quot;
+    )
+    r = call(client, &quot;POST&quot;, &quot;/api/rentals&quot;, dict(carId=car[&quot;_id&quot;], **dates()), 201)[
+        &quot;rental&quot;
+    ]
+    path = &quot;/api/rentals/&quot; + r[&quot;_id&quot;] + &quot;/status&quot;
+    call(client, &quot;PATCH&quot;, path, {&quot;status&quot;: &quot;confirmed&quot;}, 409)
+    call(
+        manager,
+        &quot;PATCH&quot;,
+        path,
+        {&quot;status&quot;: &quot;completed&quot;, &quot;returnMileage&quot;: car[&quot;mileage&quot;] + 10},
+        409,
+    )
+    for status in [&quot;confirmed&quot;, &quot;active&quot;]:
+        call(manager, &quot;PATCH&quot;, path, {&quot;status&quot;: status})
+    call(
+        manager,
+        &quot;PATCH&quot;,
+        path,
+        {&quot;status&quot;: &quot;completed&quot;, &quot;returnMileage&quot;: car[&quot;mileage&quot;] - 1},
+        400,
+    )
+    result = call(
+        manager,
+        &quot;PATCH&quot;,
+        path,
+        {&quot;status&quot;: &quot;completed&quot;, &quot;returnMileage&quot;: car[&quot;mileage&quot;] + 10},
+    )[&quot;rental&quot;]
+    assert result[&quot;status&quot;] == &quot;completed&quot; and len(result[&quot;history&quot;]) == 4
+    saved = DATABASE.rentals.find_one({&quot;_id&quot;: ObjectId(r[&quot;_id&quot;])})
+    assert saved[&quot;returnMileage&quot;] == car[&quot;mileage&quot;] + 10 and len(saved[&quot;history&quot;]) == 4</code></pre><h3>test_parallel_booking_conflict</h3><p>Две одновременные заявки на один автомобиль/период должны дать 201 и 409. В MongoDB должна быть одна новая бронь. Затем успешная бронь отменяется.</p><pre><code>def test_parallel_booking_conflict(actors):
+    _, _, client = actors
+    car = next(
+        c for c in call(client, &quot;GET&quot;, &quot;/api/cars&quot;)[&quot;cars&quot;] if c[&quot;brand&quot;] == &quot;BMW&quot;
+    )
+
+    other = session(&quot;client&quot;)
+    body = dict(carId=car[&quot;_id&quot;], **dates(3))
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(
+            pool.map(
+                lambda s: s.post(BASE + &quot;/api/rentals&quot;, json=body), [client, other]
+            )
+        )
+    other.close()
+    assert sorted(r.status_code for r in responses) == [201, 409]
+    rental = next(r.json()[&quot;rental&quot;] for r in responses if r.status_code == 201)
+    assert (
+        DATABASE.rentals.count_documents(
+            {&quot;car&quot;: ObjectId(car[&quot;_id&quot;]), &quot;from&quot;: body[&quot;from&quot;], &quot;status&quot;: &quot;new&quot;}
+        )
+        == 1
+    )
+    call(
+        client,
+        &quot;PATCH&quot;,
+        &quot;/api/rentals/&quot; + rental[&quot;_id&quot;] + &quot;/status&quot;,
+        {&quot;status&quot;: &quot;cancelled&quot;},
+    )</code></pre><h3>test_four_photos_and_archiving</h3><p>Менеджер не может создать машину; администратор создаёт её с четырьмя фото, меняет тариф; менеджер добавляет осмотр. После архивирования машина исчезает из каталога, а история обслуживания сохраняется.</p><pre><code>def test_four_photos_and_archiving(actors):
+    admin, manager, _ = actors
+    source = call(admin, &quot;GET&quot;, &quot;/api/cars&quot;)[&quot;cars&quot;][:4]
+    gallery = [c[&quot;image&quot;] for c in source]
+    body = dict(
+        brand=&quot;Pytest&quot;,
+        model=&quot;Gallery&quot;,
+        year=2024,
+        plate=&quot;ПТ&quot; + str(time.time_ns())[-7:],
+        category=&quot;comfort&quot;,
+        dailyRate=4000,
+        deposit=20000,
+        mileage=1000,
+        seats=5,
+        transmission=&quot;Автомат&quot;,
+        fuel=&quot;Бензин&quot;,
+        image=gallery[0],
+        gallery=gallery[1:],
+        description=&quot;Четыре фотографии&quot;,
+        status=&quot;available&quot;,
+    )
+    call(manager, &quot;POST&quot;, &quot;/api/admin/cars&quot;, body, 403)
+    car = call(admin, &quot;POST&quot;, &quot;/api/admin/cars&quot;, body, 201)[&quot;car&quot;]
+    assert [car[&quot;image&quot;], *car[&quot;gallery&quot;]] == gallery
+    call(admin, &quot;PATCH&quot;, &quot;/api/admin/cars/&quot; + car[&quot;_id&quot;], {&quot;dailyRate&quot;: 4500})
+    record = call(
+        manager,
+        &quot;POST&quot;,
+        &quot;/api/admin/maintenance&quot;,
+        {
+            &quot;carId&quot;: car[&quot;_id&quot;],
+            &quot;node&quot;: &quot;Кузов&quot;,
+            &quot;wear&quot;: 10,
+            &quot;mileage&quot;: 1100,
+            &quot;note&quot;: &quot;Pytest&quot;,
+        },
+        201,
+    )
+    call(admin, &quot;DELETE&quot;, &quot;/api/admin/cars/&quot; + car[&quot;_id&quot;])
+    assert all(c[&quot;_id&quot;] != car[&quot;_id&quot;] for c in call(admin, &quot;GET&quot;, &quot;/api/cars&quot;)[&quot;cars&quot;])
+
+    rows = call(manager, &quot;GET&quot;, &quot;/api/admin/maintenance&quot;)
+    assert car[&quot;_id&quot;] in json.dumps(rows)</code></pre><h3>test_csrf_and_role_boundaries</h3><p>Гость получает 401 при запросе пользователей; попытка входа без CSRF-токена получает 403.</p><pre><code>def test_csrf_and_role_boundaries():
+    with session() as guest:
+        call(guest, &quot;GET&quot;, &quot;/api/admin/users&quot;, status=401)
+        guest.headers.pop(&quot;X-CSRF-Token&quot;)
+        call(
+            guest,
+            &quot;POST&quot;,
+            &quot;/api/auth/login&quot;,
+            {&quot;email&quot;: &quot;admin@avtobaza.test&quot;, &quot;password&quot;: &quot;Avtobaza2026!&quot;},
+            403,
+        )</code></pre><h3>Как читать проверки этого файла</h3><p>assert условие: если условие ложно, тест падает. with pytest.raises(AppError): ошибка ожидается, её отсутствие — провал. @pytest.mark.parametrize запускает одну функцию для каждого набора данных. @pytest.fixture готовит ресурсы и убирает их после yield. WebDriverWait ожидает условие в браузере, а не просто выполняет нажатие без проверки результата.</p><h2>tests/python/test_browser.py</h2><p>Тестовый модуль pytest. Далее отдельно разобраны реальные функции и приведён их код.</p><p>find(): Ожидает видимый элемент по CSS-селектору.</p><p>click(): Прокручивает к элементу и нажимает его.</p><p>fill(): Очищает и заполняет поле формы.</p><p>login(): Входит через настоящий интерфейс браузера.</p><p>shot(): Сохраняет PNG и метаданные снимка: дату, URL, размер и SHA-256.</p><h3>test_public_pages_and_screenshots</h3><p>Проверяет главную, 12 карточек каталога, галерею BMW, юридические страницы; сохраняет скриншоты; при ширине 320/390/1440 нет горизонтального переполнения.</p><pre><code>def test_public_pages_and_screenshots(browser):
+    d = browser
+    d.get(BASE)
+    find(d, &quot;.stage-photo img&quot;)
+    shot(d, &quot;home&quot;)
+    d.get(BASE + &quot;/catalog&quot;)
+    WebDriverWait(d, WAIT).until(
+        lambda d: len(d.find_elements(By.CSS_SELECTOR, &quot;.car-card&quot;)) == 12
+    )
+    shot(d, &quot;catalog&quot;)
+    click(d, &#x27;[aria-label=&quot;Выбрать BMW 520d xDrive&quot;]&#x27;)
+    find(d, &quot;.car-gallery&quot;)
+    shot(d, &quot;car&quot;)
+    assert len(d.find_elements(By.CSS_SELECTOR, &quot;.car-gallery button&quot;)) &gt;= 2
+    click(d, &quot;.car-gallery button:last-child&quot;)
+    assert (
+        find(d, &quot;.car-gallery button:last-child&quot;).get_attribute(&quot;aria-pressed&quot;)
+        == &quot;true&quot;
+    )
+    for page in [&quot;privacy&quot;, &quot;terms&quot;, &quot;consent&quot;]:
+        d.get(BASE + &quot;/&quot; + page + &quot;.html&quot;)
+        assert find(d, &quot;h1&quot;).text
+        shot(d, page)
+    d.get(BASE)
+    d.execute_script(&quot;window.scrollTo(0,document.body.scrollHeight)&quot;)
+    shot(d, &quot;footer&quot;)
+    for width in [320, 390, 1440]:
+        d.set_window_size(width, 1000)
+        d.get(BASE + &quot;/catalog&quot;)
+        find(d, &quot;.car-card&quot;)
+        assert d.execute_script(
+            &quot;return document.documentElement.scrollWidth&lt;=innerWidth&quot;
+        )
+    d.set_window_size(390, 900)
+    d.get(BASE)
+    find(d, &quot;.stage-photo&quot;)
+    shot(d, &quot;mobile&quot;)</code></pre><h3>test_registration_consents_and_profile</h3><p>Проверяет блокировку отправки без согласий; маску и ограничение длины телефона; регистрацию, профиль и сохранение изменённого имени после обновления страницы.</p><pre><code>def test_registration_consents_and_profile(browser):
+    d = browser
+    d.get(BASE)
+    click(d, &quot;.header .button.small&quot;)
+    click(d, &quot;dialog .segmented button:last-child&quot;)
+    shot(d, &quot;registration&quot;)
+    d.execute_script(
+        &#x27;arguments[0].scrollIntoView({block:&quot;center&quot;})&#x27;,
+        find(d, &quot;[name=personalDataConsent]&quot;),
+    )
+    shot(d, &quot;consents&quot;)
+    submit = find(d, &quot;dialog form button.primary&quot;)
+    assert not submit.is_enabled()
+    for name, value in [
+        (&quot;name&quot;, &quot;Selenium Клиент&quot;),
+        (&quot;phone&quot;, &quot;+7 900 222-33-44&quot;),
+        (&quot;email&quot;, f&quot;selenium{time.time_ns()}@example.test&quot;),
+        (&quot;password&quot;, &quot;Selenium2026!&quot;),
+        (&quot;drivingExperience&quot;, &quot;3&quot;),
+    ]:
+        fill(d, name, value)
+    phone = find(d, &quot;dialog [name=phone]&quot;)
+    assert phone.get_attribute(&quot;value&quot;) == &quot;+7 (900) 222-33-44&quot;
+    assert phone.get_attribute(&quot;maxlength&quot;) == &quot;18&quot;
+    phone.send_keys(Keys.END, &quot;9999&quot;)
+    assert phone.get_attribute(&quot;value&quot;) == &quot;+7 (900) 222-33-44&quot;
+    phone.send_keys(Keys.BACKSPACE)
+    assert not d.execute_script(&quot;return arguments[0].checkValidity()&quot;, phone)
+    phone.send_keys(&quot;4&quot;)
+    assert d.execute_script(&quot;return arguments[0].checkValidity()&quot;, phone)
+    for name in [&quot;ageConfirmed&quot;, &quot;licenseConfirmed&quot;, &quot;termsAccepted&quot;]:
+        click(d, f&quot;[name={name}]&quot;)
+    assert not submit.is_enabled()
+    click(d, &quot;[name=personalDataConsent]&quot;)
+    assert submit.is_enabled()
+    submit.click()
+    WebDriverWait(d, WAIT).until(
+        EC.invisibility_of_element_located((By.CSS_SELECTOR, &quot;dialog&quot;))
+    )
+    d.get(BASE + &quot;/account&quot;)
+    find(d, &quot;.profile-card&quot;)
+    assert find(d, &quot;.profile-card [name=phone]&quot;).get_attribute(&quot;value&quot;) == &quot;+7 (900) 222-33-44&quot;
+    shot(d, &quot;account&quot;)
+    fill(d, &quot;name&quot;, &quot;Обновлённый Клиент&quot;)
+    click(d, &quot;.profile-card button&quot;)
+    WebDriverWait(d, WAIT).until(
+        lambda d: not find(d, &quot;.profile-card button&quot;).get_attribute(&quot;disabled&quot;)
+    )
+    time.sleep(0.3)
+    d.refresh()
+    assert find(d, &quot;[name=name]&quot;).get_attribute(&quot;value&quot;) == &quot;Обновлённый Клиент&quot;</code></pre><h3>test_staff_and_modal</h3><p>Вход администратора, таблицы обзора/автопарка/ТО. Перетаскивание выделения за пределы формы не должно закрыть диалог; кнопка закрытия должна закрыть.</p><pre><code>def test_staff_and_modal(browser):
+    d = browser
+    login(d)
+    for tab, name in [
+        (&quot;overview&quot;, &quot;admin&quot;),
+        (&quot;fleet&quot;, &quot;fleet&quot;),
+        (&quot;maintenance&quot;, &quot;maintenance&quot;),
+    ]:
+        d.get(BASE + &quot;/admin?tab=&quot; + tab)
+        find(d, &quot;#admin-body table&quot;)
+        shot(d, name)
+    d.get(BASE + &quot;/admin?tab=fleet&quot;)
+    click(d, &quot;.panel-heading button.primary&quot;)
+    fill(d, &quot;brand&quot;, &quot;Выделение&quot;)
+    field = find(d, &quot;[name=brand]&quot;)
+    dialog = find(d, &quot;dialog&quot;)
+    ActionChains(d).move_to_element(field).click_and_hold().move_by_offset(
+        -500, 0
+    ).release().perform()
+    assert find(d, &quot;dialog&quot;).is_displayed()
+    assert field.get_attribute(&quot;value&quot;) == &quot;Выделение&quot;
+    click(d, &#x27;dialog [aria-label=&quot;Закрыть&quot;]&#x27;)
+    assert not d.find_elements(By.CSS_SELECTOR, &quot;dialog[open]&quot;)</code></pre><h3>test_upload_four_photos</h3><p>Пять фото отклоняются; четыре загружаются с предпросмотром. Созданная машина имеет четыре уникальных изображения и рабочую галерею. В конце тест архивирует созданную машину.</p><pre><code>def test_upload_four_photos(browser):
+    from test_api import session, call
+
+    d = browser
+    login(d)
+    d.get(BASE + &quot;/admin?tab=fleet&quot;)
+    click(d, &quot;.panel-heading button.primary&quot;)
+    paths = [
+        str((Path(&quot;static/images&quot;) / n).resolve())
+        for n in [&quot;bmw520.jpg&quot;, &quot;bmw520-0.jpg&quot;, &quot;bmw520-2.jpg&quot;, &quot;cls-0.jpg&quot;]
+    ]
+    upload = d.find_element(By.CSS_SELECTOR, &quot;dialog input[type=file]&quot;)
+    upload.send_keys(&quot;\n&quot;.join(paths + [paths[0]]))
+    assert &quot;до 4 фотографий&quot; in find(d, &quot;dialog [role=alert]&quot;).text
+    upload.send_keys(&quot;\n&quot;.join(paths))
+    WebDriverWait(d, WAIT).until(
+        lambda d: len(d.find_elements(By.CSS_SELECTOR, &quot;dialog .photo-preview img&quot;))
+        == 4
+    )
+    assert not upload.is_enabled()
+    plate = &quot;СЛ&quot; + str(time.time_ns())[-7:]
+    for name, value in [
+        (&quot;brand&quot;, &quot;Selenium&quot;),
+        (&quot;model&quot;, &quot;Gallery&quot;),
+        (&quot;plate&quot;, plate),
+        (&quot;description&quot;, &quot;Четыре фотографии автомобиля&quot;),
+    ]:
+        fill(d, name, value)
+    d.execute_script(
+        &#x27;arguments[0].scrollIntoView({block:&quot;center&quot;})&#x27;,
+        find(d, &quot;dialog .photo-previews&quot;),
+    )
+    shot(d, &quot;photos&quot;)
+    click(d, &quot;dialog form button.primary&quot;)
+    WebDriverWait(d, WAIT).until(
+        EC.invisibility_of_element_located((By.CSS_SELECTOR, &quot;dialog&quot;))
+    )
+    with session(&quot;admin&quot;) as admin:
+        car = next(
+            c for c in call(admin, &quot;GET&quot;, &quot;/api/cars&quot;)[&quot;cars&quot;] if c[&quot;plate&quot;] == plate
+        )
+        try:
+            assert len(set([car[&quot;image&quot;], *car[&quot;gallery&quot;]])) == 4
+            d.get(BASE + &quot;/cars/&quot; + car[&quot;_id&quot;])
+            find(d, &quot;.car-gallery&quot;)
+            assert len(d.find_elements(By.CSS_SELECTOR, &quot;.car-gallery button&quot;)) == 4
+            click(d, &quot;.car-gallery button:last-child&quot;)
+            assert (
+                find(d, &quot;.car-gallery button:last-child&quot;).get_attribute(&quot;aria-pressed&quot;)
+                == &quot;true&quot;
+            )
+        finally:
+            call(admin, &quot;DELETE&quot;, &quot;/api/admin/cars/&quot; + car[&quot;_id&quot;])</code></pre><h3>Как читать проверки этого файла</h3><p>assert условие: если условие ложно, тест падает. with pytest.raises(AppError): ошибка ожидается, её отсутствие — провал. @pytest.mark.parametrize запускает одну функцию для каждого набора данных. @pytest.fixture готовит ресурсы и убирает их после yield. WebDriverWait ожидает условие в браузере, а не просто выполняет нажатие без проверки результата.</p><h2>tests/python/test_domain.py</h2><p>Тестовый модуль pytest. Далее отдельно разобраны реальные функции и приведён их код.</p><h3>test_price</h3><p>Два набора параметров: 3 суток → 14700 ₽, 7 суток → 31500 ₽; залог 20000 ₽ учитывается отдельно. Проверяет скидку и дополнительные услуги.</p><pre><code>@pytest.mark.parametrize(&quot;days,total&quot;, [(3, 14700), (7, 31500)])
+def test_price(days, total):
+    end = f&quot;2026-12-{days+1:02}&quot; if days &lt; 30 else &quot;2026-12-31&quot;
+    q = calculate_quote(
+        {&quot;dailyRate&quot;: 4000, &quot;deposit&quot;: 20000},
+        &quot;2026-12-01&quot;,
+        end,
+        {&quot;insurance&quot;: True, &quot;childSeat&quot;: True},
+        &quot;2026-12-01&quot;,
+    )
+    assert q[&quot;total&quot;] == total and q[&quot;deposit&quot;] == 20000</code></pre><h3>test_invalid_dates</h3><p>Несуществующее 30 февраля должно привести к AppError; тест не считает исключение поломкой, он именно его ожидает.</p><pre><code>@pytest.mark.parametrize(
+    &quot;start,end&quot;,
+    [
+        (&quot;2026-02-30&quot;, &quot;2026-03-02&quot;),
+    ],
+)
+def test_invalid_dates(start, end):
+    with pytest.raises(AppError):
+        calculate_quote({&quot;dailyRate&quot;: 4000, &quot;deposit&quot;: 0}, start, end, {}, &quot;2026-12-01&quot;)</code></pre><h3>test_transitions</h3><p>Клиент не может перевести подтверждённую заявку в активную: ожидается AppError.</p><pre><code>@pytest.mark.parametrize(
+    &quot;old,new,role,allowed&quot;,
+    [
+        (&quot;confirmed&quot;, &quot;active&quot;, &quot;client&quot;, False),
+    ],
+)
+def test_transitions(old, new, role, allowed):
+    if allowed:
+        validate_transition(old, new, role)
+    else:
+        with pytest.raises(AppError):
+            validate_transition(old, new, role)</code></pre><h3>test_phone</h3><p>Два набора: 8 (900) 123-45-67 нормализуется в +79001234567; строка из скобок вызывает AppError.</p><pre><code>@pytest.mark.parametrize(
+    &quot;value,expected&quot;,
+    [
+        (&quot;8 (900) 123-45-67&quot;, &quot;+79001234567&quot;),
+        (&quot;()()()()()&quot;, None),
+    ],
+)
+def test_phone(value, expected):
+    if expected:
+        assert normalize_phone(value) == expected
+    else:
+        with pytest.raises(AppError):
+            normalize_phone(value)</code></pre><h3>Как читать проверки этого файла</h3><p>assert условие: если условие ложно, тест падает. with pytest.raises(AppError): ошибка ожидается, её отсутствие — провал. @pytest.mark.parametrize запускает одну функцию для каждого набора данных. @pytest.fixture готовит ресурсы и убирает их после yield. WebDriverWait ожидает условие в браузере, а не просто выполняет нажатие без проверки результата.</p><h2>tests/python/test_load.py</h2><p>Тестовый модуль pytest. Далее отдельно разобраны реальные функции и приведён их код.</p><h3>test_catalog_load</h3><p>Четыре комбинации: 10/50 клиентов × identity/gzip. Каждая выполняется 3 раза по 5 секунд. Проверяет HTTP 200 и не менее 12 машин; ошибки должны отсутствовать, p99 каждого повтора &lt;2000 мс.</p><pre><code>@pytest.mark.load
+@pytest.mark.parametrize(&quot;encoding&quot;, [&quot;identity&quot;, &quot;gzip&quot;])
+@pytest.mark.parametrize(&quot;connections&quot;, [10, 50])
+def test_catalog_load(encoding, connections):
+    rounds = []
+    for repeat in range(3):
+        shared = {}
+        barrier = threading.Barrier(
+            connections + 1,
+            action=lambda: shared.update(
+                start=time.perf_counter(), stop=time.perf_counter() + 5
+            ),
+        )
+
+        def worker():
+            session = requests.Session()
+            barrier.wait()
+            values = []
+            errors = 0
+            size = 0
+            while time.perf_counter() &lt; shared[&quot;stop&quot;]:
+                start = time.perf_counter()
+                try:
+                    r = session.get(
+                        BASE + &quot;/api/cars&quot;,
+                        headers={&quot;Accept-Encoding&quot;: encoding},
+                        stream=True,
+                        timeout=5,
+                    )
+                    data = r.raw.read(decode_content=False)
+                    size += len(data)
+                    decoded = (
+                        gzip.decompress(data)
+                        if r.headers.get(&quot;Content-Encoding&quot;) == &quot;gzip&quot;
+                        else data
+                    )
+                    assert (
+                        r.status_code == 200 and len(json.loads(decoded)[&quot;cars&quot;]) &gt;= 12
+                    )
+                    values.append((time.perf_counter() - start) * 1000)
+                except Exception:
+                    errors += 1
+            session.close()
+            return values, errors, size
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=connections) as pool:
+            jobs = [pool.submit(worker) for _ in range(connections)]
+            barrier.wait()
+            results = [j.result() for j in jobs]
+        duration = time.perf_counter() - shared[&quot;start&quot;]
+        lat = sorted(v for vals, _, _ in results for v in vals)
+        errors = sum(e for _, e, _ in results)
+        size = sum(s for _, _, s in results)
+        rounds.append(
+            dict(
+                repeat=repeat + 1,
+                duration_s=round(duration, 3),
+                requests=len(lat),
+                rps=round(len(lat) / duration, 2),
+                mean_ms=round(statistics.mean(lat), 2),
+                p99_ms=round(lat[min(len(lat) - 1, int(0.99 * len(lat)))], 2),
+                errors=errors,
+                wire_body_bytes=size,
+                bytes_per_response=round(size / max(1, len(lat)), 2),
+            )
+        )
+    report = dict(
+        at=datetime.now(timezone.utc).isoformat(),
+        endpoint=BASE + &quot;/api/cars&quot;,
+        connections=connections,
+        encoding=encoding,
+        planned_duration_s=5,
+        rounds=rounds,
+        notes=&quot;Python threads and server share host; wire body bytes exclude HTTP headers; not public-site load or booking stress&quot;,
+    )
+    (REPORT / f&quot;load-{encoding}-{connections}.json&quot;).write_text(
+        json.dumps(report, indent=2)
+    , encoding=&quot;utf-8&quot;)
+    assert all(r[&quot;errors&quot;] == 0 and r[&quot;p99_ms&quot;] &lt; 2000 for r in rounds), report</code></pre><h3>Как читать проверки этого файла</h3><p>assert условие: если условие ложно, тест падает. with pytest.raises(AppError): ошибка ожидается, её отсутствие — провал. @pytest.mark.parametrize запускает одну функцию для каждого набора данных. @pytest.fixture готовит ресурсы и убирает их после yield. WebDriverWait ожидает условие в браузере, а не просто выполняет нажатие без проверки результата.</p><h2>tests/tdd_demo/phone_red.py</h2><p>Намеренно неполная функция: удаляет нецифровые символы и добавляет +7 без проверки длины. Нужна только для демонстрации ожидаемого провала TDD.</p><pre><code>import re
+
+def normalize_phone(value):
+    return &quot;+7&quot; + re.sub(r&quot;\D&quot;, &quot;&quot;, value)</code></pre><h3>Как читать проверки этого файла</h3><p>assert условие: если условие ложно, тест падает. with pytest.raises(AppError): ошибка ожидается, её отсутствие — провал. @pytest.mark.parametrize запускает одну функцию для каждого набора данных. @pytest.fixture готовит ресурсы и убирает их после yield. WebDriverWait ожидает условие в браузере, а не просто выполняет нажатие без проверки результата.</p><h2>tests/tdd_demo/test_phone.py</h2><p>Тестовый модуль pytest. Далее отдельно разобраны реальные функции и приведён их код.</p><h3>test_phone_rejects_brackets_without_digits</h3><p>Один и тот же тест ожидает AppError для ()()()()(). В Red импортирует неполную функцию, в Green — настоящую функцию из norde.domain.</p><pre><code>def test_phone_rejects_brackets_without_digits():
+    with pytest.raises(AppError):
+        normalize_phone(&quot;()()()()()&quot;)</code></pre><h3>Как читать проверки этого файла</h3><p>assert условие: если условие ложно, тест падает. with pytest.raises(AppError): ошибка ожидается, её отсутствие — провал. @pytest.mark.parametrize запускает одну функцию для каждого набора данных. @pytest.fixture готовит ресурсы и убирает их после yield. WebDriverWait ожидает условие в браузере, а не просто выполняет нажатие без проверки результата.</p><h1>6. Пятнадцать шагов коллекции Postman</h1><table><tr><td>Шаг</td><td>Запрос</td><td>Проверка</td></tr><tr><td>01 Health</td><td>GET {{baseUrl}}/api/health</td><td>pm.test(&quot;HTTP 200&quot;,()=&gt;pm.response.to.have.status(200)); </td></tr><tr><td>02 Session</td><td>GET {{baseUrl}}/api/auth/session</td><td>pm.test(&quot;HTTP 200&quot;,()=&gt;pm.response.to.have.status(200)); const d=pm.response.json();pm.collectionVariables.set(&quot;csrfToken&quot;,d.csrfToken);</td></tr><tr><td>03 Catalog</td><td>GET {{baseUrl}}/api/cars</td><td>pm.test(&quot;HTTP 200&quot;,()=&gt;pm.response.to.have.status(200)); const c=pm.response.json().cars.find(c=&gt;c.status===&quot;available&quot;);pm.collectionVariables.set(&quot;carId&quot;,c._id);pm.collectionVariables.set(&quot;mileage&quot;,c.mileage);</td></tr><tr><td>04 Invalid dates</td><td>POST {{baseUrl}}/api/quote</td><td>pm.test(&quot;HTTP 400&quot;,()=&gt;pm.response.to.have.status(400)); </td></tr><tr><td>05 Quote</td><td>POST {{baseUrl}}/api/quote</td><td>pm.test(&quot;HTTP 200&quot;,()=&gt;pm.response.to.have.status(200)); </td></tr><tr><td>06 Missing consent</td><td>POST {{baseUrl}}/api/auth/register</td><td>pm.test(&quot;HTTP 400&quot;,()=&gt;pm.response.to.have.status(400)); </td></tr><tr><td>07 Registration</td><td>POST {{baseUrl}}/api/auth/register</td><td>pm.test(&quot;HTTP 201&quot;,()=&gt;pm.response.to.have.status(201)); const d=pm.response.json();pm.collectionVariables.set(&quot;csrfToken&quot;,d.csrfToken);</td></tr><tr><td>08 Client cannot manage users</td><td>GET {{baseUrl}}/api/admin/users</td><td>pm.test(&quot;HTTP 403&quot;,()=&gt;pm.response.to.have.status(403)); </td></tr><tr><td>09 Booking</td><td>POST {{baseUrl}}/api/rentals</td><td>pm.test(&quot;HTTP 201&quot;,()=&gt;pm.response.to.have.status(201)); pm.collectionVariables.set(&quot;rentalId&quot;,pm.response.json().rental._id);</td></tr><tr><td>10 Client cannot confirm</td><td>PATCH {{baseUrl}}/api/rentals/{{rentalId}}/status</td><td>pm.test(&quot;HTTP 409&quot;,()=&gt;pm.response.to.have.status(409)); </td></tr><tr><td>11 Cancel</td><td>PATCH {{baseUrl}}/api/rentals/{{rentalId}}/status</td><td>pm.test(&quot;HTTP 200&quot;,()=&gt;pm.response.to.have.status(200)); </td></tr><tr><td>12 Logout</td><td>POST {{baseUrl}}/api/auth/logout</td><td>pm.test(&quot;HTTP 200&quot;,()=&gt;pm.response.to.have.status(200)); </td></tr><tr><td>13 New session</td><td>GET {{baseUrl}}/api/auth/session</td><td>pm.test(&quot;HTTP 200&quot;,()=&gt;pm.response.to.have.status(200)); const d=pm.response.json();pm.collectionVariables.set(&quot;csrfToken&quot;,d.csrfToken);</td></tr><tr><td>14 Wrong password</td><td>POST {{baseUrl}}/api/auth/login</td><td>pm.test(&quot;HTTP 401&quot;,()=&gt;pm.response.to.have.status(401)); </td></tr><tr><td>15 Admin login</td><td>POST {{baseUrl}}/api/auth/login</td><td>pm.test(&quot;HTTP 200&quot;,()=&gt;pm.response.to.have.status(200)); const d=pm.response.json();pm.collectionVariables.set(&quot;csrfToken&quot;,d.csrfToken);</td></tr></table><p>Шаги связаны: сессия хранит cookies; токен и идентификаторы подставляются в следующие запросы. Коллекцию следует запускать целиком по порядку. Она не доказывает проверку всех полей тела ответа: текущий Python-исполнитель в основном сравнивает ожидаемые коды ответа и извлекает значения для продолжения сценария.</p><h1>7. Запуск на защите</h1><p>Все команды выполняются в C:\NORDE. Основной сайт и MongoDB оставляют открытыми. Сначала MongoDB, потом сайт. --prepare нужен только при первой настройке папки.</p><pre><code>py -3.14 portable_mongo.py
+py -3.14 app.py</code></pre><p>Эти две команды запускаются в разных терминалах. Полный автоматический набор — в третьем:</p><pre><code>py -3.14 portable_tests.py</code></pre><p>Полный запуск сам создаёт тестовый сервер 3101 и останавливает его. Для отдельных запусков сначала запускается ручной тестовый сервер в отдельном терминале:</p><pre><code>py -3.14 -c &quot;from portable_support import configure; configure(); import runpy; runpy.run_module(&#x27;scripts.test_server&#x27;, run_name=&#x27;__main__&#x27;)&quot;</code></pre><p>В другом терминале один раз объяви PowerShell-функцию. Она подключает vendor, запускает pytest и передаёт ему аргументы:</p><pre><code>function Test-Norde { py -3.14 -c &quot;from portable_support import configure; configure(); import pytest,sys; sys.exit(pytest.main(sys.argv[1:]))&quot; @args }</code></pre><p>Логика (6 случаев)</p><pre><code>Test-Norde tests/python/test_domain.py -v</code></pre><p>API + MongoDB (5 тестов)</p><pre><code>Test-Norde tests/python/test_api.py -v</code></pre><p>Selenium (4 теста)</p><pre><code>Test-Norde tests/python/test_browser.py -v</code></pre><p>Коллекция (15 шагов)</p><pre><code>Test-Norde tests/postman/test_collection.py -v</code></pre><p>Нагрузка (4 режима)</p><pre><code>Test-Norde tests/python/test_load.py -v</code></pre><p>Чтобы безопасно повторить изменяющую данные группу, останови только тестовый сервер Ctrl+C и запусти его заново: тестовая база вернётся в исходное состояние. Для перехода к portable_tests.py ручной сервер 3101 должен быть остановлен. Основные записи avtobaza не очищаются.</p><p>TDD запускается отдельно и не требует HTTP-сервера:</p><pre><code>py -3.14 portable_tests.py --tdd red
+py -3.14 portable_tests.py --tdd green</code></pre><p>В Red ожидается FAILED — демонстрационная функция не отклоняет неправильный телефон. В Green ожидается PASSED. Это намеренный пример дефекта, а не незамеченная неисправность рабочей функции.</p><p>Для видимого окна Chrome можно убрать строку &quot;--headless=new&quot;, из списка аргументов в tests/python/conftest.py и заранее повторить тесты. Остальные настройки менять не требуется. При первом запуске Selenium может потребоваться интернет для загрузки совместимого ChromeDriver.</p><p>Результаты: PASSED — проверка прошла; FAILED — не прошла; ERROR — ошибка подготовки/выполнения; SKIPPED — пропущена; exit 0 — успешное завершение, но число пропусков проверяется в отчёте. При отдельном запуске результаты видны в терминале; общие pytest.txt/XML автоматически обновляет именно scripts/quality.py. Для отдельного XML добавь --junitxml=docs/reports/python-final/manual.xml.</p><h1>8. Служебные файлы, которые появляются после запуска</h1><table><tr><td>Путь</td><td>Что это</td></tr><tr><td>.env</td><td>Настройки режима, порта, MongoDB URI и секрет сессии. Не публикуй значение SESSION_SECRET.</td></tr><tr><td>.venv/</td><td>Локальное виртуальное окружение PyCharm. В переносном запуске зависимости выбираются через portable_support и vendor; наличие (.venv) в приглашении не заменяет проверку выбранного Python.</td></tr><tr><td>portable-data/mongodb7 или mongodb8</td><td>Постоянные бинарные файлы настоящей базы, включая WiredTiger и журнал. Не редактируются вручную.</td></tr><tr><td>portable-logs/mongodb.log</td><td>Журнал процесса MongoDB.</td></tr><tr><td>runtime/mongo-session.json</td><td>Текущий порт, PID, выбранная версия и каталог данных MongoDB.</td></tr><tr><td>uploads/</td><td>Загруженные фотографии; могут добавляться и при тестах загрузки.</td></tr><tr><td>__pycache__/ и *.pyc</td><td>Кэш Python, создаётся автоматически.</td></tr><tr><td>.pytest_cache/</td><td>Служебный кэш pytest.</td></tr><tr><td>.idea/</td><td>Настройки проекта PyCharm.</td></tr></table><p>Не удаляй .env, portable-data и uploads, если нужны сохранённые данные. Сначала останови сайт, затем MongoDB через Ctrl+C. Подготовка app.py --prepare сохраняет существующие заявки; scripts/test_server.py намеренно очищает только отдельную тестовую базу.</p><h1>9. Как устроены JavaScript и валидация</h1><p>JavaScript нужен браузеру даже при сервере Python. Он не означает наличие Node.js: Chrome выполняет эти файлы непосредственно. В full-режиме запросы идут в Flask. Следующая выдержка показывает реальный выбор ветки и передачу CSRF:</p><pre><code>  method = &#x27;GET&#x27;,
+  body
+} = {}) {
+  if (mode === &#x27;demo&#x27;) return demoApi(path, {
+    method,
+    body
+  });
+  if (method !== &#x27;GET&#x27; &amp;&amp; !csrf) {
+    const r = await fetch(&#x27;/api/auth/session&#x27;, {
+      credentials: &#x27;same-origin&#x27;
+    });
+    const data = await r.json();
+    csrf = data.csrfToken;
+  }
+  const response = await fetch(&#x27;/api&#x27; + path, {
+    method,
+    credentials: &#x27;same-origin&#x27;,
+    headers: {
+      &#x27;Content-Type&#x27;: &#x27;application/json&#x27;,
+      &#x27;X-CSRF-Token&#x27;: csrf
+    },
+    ...(body === undefined ? {} : {
+      body: JSON.stringify(body)
+    })
+  });
+  const data = await response.json();
+  if (!response.ok) throw Object.assign(new Error(data.message || &#x27;Не удалось выполнить запрос&#x27;), {
+    status: response.status,
+    fields: data.fields
+  });
+  if (data.csrfToken) csrf = data.csrfToken;
+  return data;
+}</code></pre><table><tr><td>Функция static/js/app.js</td><td>Роль</td></tr><tr><td>api</td><td>Общий HTTP-клиент fetch; выбор режима, CSRF, обработка ошибок JSON.</td></tr><tr><td>notify</td><td>Краткое уведомление пользователю.</td></tr><tr><td>error</td><td>Вывод ошибки формы/страницы.</td></tr><tr><td>clearError</td><td>Очистка сообщения об ошибке.</td></tr><tr><td>header</td><td>Обновление шапки и ссылок в зависимости от входа/роли.</td></tr><tr><td>openModal</td><td>Открытие диалога с заголовком и содержимым.</td></tr><tr><td>closeModal</td><td>Закрытие диалога.</td></tr><tr><td>isBackdrop</td><td>Определение взаимодействия с фоном модального окна.</td></tr><tr><td>field</td><td>Создание HTML-разметки поля.</td></tr><tr><td>eligibility</td><td>Поля возраста, прав и стажа.</td></tr><tr><td>consentFields</td><td>Чекбоксы согласий и ссылки на документы.</td></tr><tr><td>showAuth</td><td>Форма входа или регистрации.</td></tr><tr><td>values</td><td>Получение значений формы.</td></tr><tr><td>bools</td><td>Получение булевых значений чекбоксов.</td></tr><tr><td>favorites</td><td>Чтение избранных машин.</td></tr><tr><td>favorite</td><td>Переключение избранного; избранное не является серверной заявкой.</td></tr><tr><td>card</td><td>Формирование карточки автомобиля.</td></tr><tr><td>badge</td><td>Метка статуса.</td></tr><tr><td>stage</td><td>Главная фотоподборка.</td></tr><tr><td>loadHome</td><td>Загрузка главной и популярных предложений.</td></tr><tr><td>loadCatalog</td><td>Загрузка и отображение каталога.</td></tr><tr><td>catalogQuery</td><td>Чтение/обновление параметров фильтра в URL.</td></tr><tr><td>loadCar</td><td>Карточка автомобиля и галерея.</td></tr><tr><td>bookingBody</td><td>Данные выбранной брони.</td></tr><tr><td>updateQuote</td><td>Запрос расчёта стоимости.</td></tr><tr><td>loadAccount</td><td>Профиль и поездки пользователя.</td></tr><tr><td>table</td><td>HTML-таблица.</td></tr><tr><td>rentalActions</td><td>Разрешённые действия с арендой в интерфейсе; сервер проверяет права отдельно.</td></tr><tr><td>loadAdmin</td><td>Данные выбранного раздела админки.</td></tr><tr><td>options</td><td>Элементы списка select.</td></tr><tr><td>select</td><td>Разметка поля выбора.</td></tr><tr><td>photoPreviews</td><td>Миниатюры выбранных фотографий.</td></tr><tr><td>showCar</td><td>Форма добавления/редактирования машины.</td></tr><tr><td>uploadPhotos</td><td>Отправка файлов на сервер и обновление предпросмотра.</td></tr><tr><td>showInspection</td><td>Форма техосмотра.</td></tr><tr><td>confirmAction</td><td>Подтверждение действия.</td></tr><tr><td>mutate</td><td>Изменяющий API-запрос и уведомление.</td></tr><tr><td>loadPage</td><td>Выбор загрузчика текущей страницы.</td></tr></table><p>Проверки norde/validation.py: strict отклоняет неизвестные/пропущенные поля; text проверяет строку и длину; integer — целое число и диапазон; credentials проверяет email, пароль и согласия; profile — редактирование профиля; car — характеристики и фотографии; booking — заявку. Клиентскую проверку можно обойти, поэтому серверные проверки обязательны.</p><pre><code>        re.fullmatch(r&quot;[^\s@]+@[^\s@]+\.[^\s@]+&quot;, d[&quot;email&quot;]),
+        &quot;email&quot;,
+        &quot;Некорректный email&quot;,
+    )
+    p = d[&quot;password&quot;]
+    check(
+        isinstance(p, str) and len(p) &gt;= 8 and len(p.encode(&quot;utf-8&quot;)) &lt;= 72,
+        &quot;password&quot;,
+        &quot;Пароль: минимум 8 символов и максимум 72 байта UTF-8&quot;,
+    )
+    if register:
+        text(d, &quot;name&quot;, 2, 80)
+        d[&quot;phone&quot;] = normalize_phone(d[&quot;phone&quot;])
+        check(
+            can_rent(d),
+            &quot;drivingExperience&quot;,
+            &quot;Подтвердите возраст, права и стаж от 1 года&quot;,
+        )
+        check(
+            d[&quot;termsAccepted&quot;] is True,
+            &quot;termsAccepted&quot;,
+            &quot;Примите пользовательское соглашение&quot;,
+        )
+        check(
+            d[&quot;personalDataConsent&quot;] is True,
+            &quot;personalDataConsent&quot;,
+            &quot;Дайте согласие на обработку персональных данных&quot;,
+        )
+        check(
+            d[&quot;legalVersion&quot;] == LEGAL_VERSION,
+            &quot;legalVersion&quot;,
+            &quot;Документы обновились. Обновите страницу&quot;,
+        )
+    return d
+
+def profile(data):
+    d = strict(
+        data,
+        {&quot;name&quot;, &quot;phone&quot;, &quot;ageConfirmed&quot;, &quot;licenseConfirmed&quot;, &quot;drivingExperience&quot;},
+        {&quot;name&quot;, &quot;phone&quot;},
+    )
+    text(d, &quot;name&quot;, 2, 80)</code></pre><p>Проверка пароля учитывает минимум 8 символов и максимум 72 байта UTF-8. Согласия должны быть именно True; версия документов должна совпадать с серверной. Это видно в коде выше, а успешное сохранение версии/времени согласия проверяет test_registration_records_and_password.</p><h1>10. Полный указатель файлов поставки</h1><p>В архиве 2854 файлов. Полный построчный перечень с назначением каждого находится в Полный_список_файлов.csv. В этом документе подробно разобран собственный код и тесты. Ниже перечислены остальные ресурсы проекта; тысячи сторонних файлов vendor приведены в CSV без выдачи их за авторский код.</p><table><tr><td>Ресурс</td><td>Назначение</td></tr><tr><td>docs/reports/python-final/environment.json</td><td>Отчёт, журнал или метаданные тестового запуска; актуальность определяется временем запуска и содержимым, не только наличием файла.</td></tr><tr><td>docs/reports/python-final/exit-codes.json</td><td>Отчёт, журнал или метаданные тестового запуска; актуальность определяется временем запуска и содержимым, не только наличием файла.</td></tr><tr><td>docs/reports/python-final/load-gzip-10.json</td><td>JSON измерений конкретного режима нагрузки: повторы, RPS, среднее, p99 и ошибки.</td></tr><tr><td>docs/reports/python-final/load-gzip-50.json</td><td>JSON измерений конкретного режима нагрузки: повторы, RPS, среднее, p99 и ошибки.</td></tr><tr><td>docs/reports/python-final/load-identity-10.json</td><td>JSON измерений конкретного режима нагрузки: повторы, RPS, среднее, p99 и ошибки.</td></tr><tr><td>docs/reports/python-final/load-identity-50.json</td><td>JSON измерений конкретного режима нагрузки: повторы, RPS, среднее, p99 и ошибки.</td></tr><tr><td>docs/reports/python-final/load.txt</td><td>Отчёт, журнал или метаданные тестового запуска; актуальность определяется временем запуска и содержимым, не только наличием файла.</td></tr><tr><td>docs/reports/python-final/load.xml</td><td>Отчёт, журнал или метаданные тестового запуска; актуальность определяется временем запуска и содержимым, не только наличием файла.</td></tr><tr><td>docs/reports/python-final/postman.txt</td><td>Отчёт, журнал или метаданные тестового запуска; актуальность определяется временем запуска и содержимым, не только наличием файла.</td></tr><tr><td>docs/reports/python-final/postman.xml</td><td>Отчёт, журнал или метаданные тестового запуска; актуальность определяется временем запуска и содержимым, не только наличием файла.</td></tr><tr><td>docs/reports/python-final/pytest.txt</td><td>Отчёт, журнал или метаданные тестового запуска; актуальность определяется временем запуска и содержимым, не только наличием файла.</td></tr><tr><td>docs/reports/python-final/pytest.xml</td><td>Отчёт, журнал или метаданные тестового запуска; актуальность определяется временем запуска и содержимым, не только наличием файла.</td></tr><tr><td>docs/reports/python-final/screenshots.json</td><td>Отчёт, журнал или метаданные тестового запуска; актуальность определяется временем запуска и содержимым, не только наличием файла.</td></tr><tr><td>docs/reports/python-final/server.txt</td><td>Отчёт, журнал или метаданные тестового запуска; актуальность определяется временем запуска и содержимым, не только наличием файла.</td></tr><tr><td>docs/reports/python-final/source-files.json</td><td>Отчёт, журнал или метаданные тестового запуска; актуальность определяется временем запуска и содержимым, не только наличием файла.</td></tr><tr><td>docs/reports/red-green/exit-codes.json</td><td>Отчёт, журнал или метаданные тестового запуска; актуальность определяется временем запуска и содержимым, не только наличием файла.</td></tr><tr><td>docs/reports/red-green/green.txt</td><td>Отчёт, журнал или метаданные тестового запуска; актуальность определяется временем запуска и содержимым, не только наличием файла.</td></tr><tr><td>docs/reports/red-green/green.xml</td><td>Отчёт, журнал или метаданные тестового запуска; актуальность определяется временем запуска и содержимым, не только наличием файла.</td></tr><tr><td>docs/reports/red-green/red.txt</td><td>Отчёт, журнал или метаданные тестового запуска; актуальность определяется временем запуска и содержимым, не только наличием файла.</td></tr><tr><td>docs/reports/red-green/red.xml</td><td>Отчёт, журнал или метаданные тестового запуска; актуальность определяется временем запуска и содержимым, не только наличием файла.</td></tr><tr><td>docs/reports/startup-check/compose-project.json</td><td>Отчёт, журнал или метаданные тестового запуска; актуальность определяется временем запуска и содержимым, не только наличием файла.</td></tr><tr><td>docs/reports/ui-update-2026-12-01/README.txt</td><td>Отчёт, журнал или метаданные тестового запуска; актуальность определяется временем запуска и содержимым, не только наличием файла.</td></tr><tr><td>docs/reports/ui-update-2026-12-01/api-postman.xml</td><td>Отчёт, журнал или метаданные тестового запуска; актуальность определяется временем запуска и содержимым, не только наличием файла.</td></tr><tr><td>docs/reports/ui-update-2026-12-01/checks.json</td><td>Отчёт, журнал или метаданные тестового запуска; актуальность определяется временем запуска и содержимым, не только наличием файла.</td></tr><tr><td>docs/reports/ui-update-2026-12-01/phone-mask.json</td><td>Отчёт, журнал или метаданные тестового запуска; актуальность определяется временем запуска и содержимым, не только наличием файла.</td></tr><tr><td>docs/reports/ui-update-2026-12-01/phone-registration.xml</td><td>Отчёт, журнал или метаданные тестового запуска; актуальность определяется временем запуска и содержимым, не только наличием файла.</td></tr><tr><td>docs/screenshots/coursework/account.png</td><td>Снимок интерфейса; при прогоне Selenium соответствующие снимки обновляются. Изображение само по себе не доказывает успех всех тестов.</td></tr><tr><td>docs/screenshots/coursework/admin.png</td><td>Снимок интерфейса; при прогоне Selenium соответствующие снимки обновляются. Изображение само по себе не доказывает успех всех тестов.</td></tr><tr><td>docs/screenshots/coursework/car.png</td><td>Снимок интерфейса; при прогоне Selenium соответствующие снимки обновляются. Изображение само по себе не доказывает успех всех тестов.</td></tr><tr><td>docs/screenshots/coursework/catalog.png</td><td>Снимок интерфейса; при прогоне Selenium соответствующие снимки обновляются. Изображение само по себе не доказывает успех всех тестов.</td></tr><tr><td>docs/screenshots/coursework/consent.png</td><td>Снимок интерфейса; при прогоне Selenium соответствующие снимки обновляются. Изображение само по себе не доказывает успех всех тестов.</td></tr><tr><td>docs/screenshots/coursework/consents.png</td><td>Снимок интерфейса; при прогоне Selenium соответствующие снимки обновляются. Изображение само по себе не доказывает успех всех тестов.</td></tr><tr><td>docs/screenshots/coursework/fleet.png</td><td>Снимок интерфейса; при прогоне Selenium соответствующие снимки обновляются. Изображение само по себе не доказывает успех всех тестов.</td></tr><tr><td>docs/screenshots/coursework/footer.png</td><td>Снимок интерфейса; при прогоне Selenium соответствующие снимки обновляются. Изображение само по себе не доказывает успех всех тестов.</td></tr><tr><td>docs/screenshots/coursework/home.png</td><td>Снимок интерфейса; при прогоне Selenium соответствующие снимки обновляются. Изображение само по себе не доказывает успех всех тестов.</td></tr><tr><td>docs/screenshots/coursework/maintenance.png</td><td>Снимок интерфейса; при прогоне Selenium соответствующие снимки обновляются. Изображение само по себе не доказывает успех всех тестов.</td></tr><tr><td>docs/screenshots/coursework/mobile.png</td><td>Снимок интерфейса; при прогоне Selenium соответствующие снимки обновляются. Изображение само по себе не доказывает успех всех тестов.</td></tr><tr><td>docs/screenshots/coursework/photos.png</td><td>Снимок интерфейса; при прогоне Selenium соответствующие снимки обновляются. Изображение само по себе не доказывает успех всех тестов.</td></tr><tr><td>docs/screenshots/coursework/privacy.png</td><td>Снимок интерфейса; при прогоне Selenium соответствующие снимки обновляются. Изображение само по себе не доказывает успех всех тестов.</td></tr><tr><td>docs/screenshots/coursework/registration.png</td><td>Снимок интерфейса; при прогоне Selenium соответствующие снимки обновляются. Изображение само по себе не доказывает успех всех тестов.</td></tr><tr><td>docs/screenshots/coursework/terms.png</td><td>Снимок интерфейса; при прогоне Selenium соответствующие снимки обновляются. Изображение само по себе не доказывает успех всех тестов.</td></tr><tr><td>norde/__init__.py</td><td>Обозначает каталог как Python-пакет; позволяет импортировать модули. Пустой файл не содержит самостоятельного поведения.</td></tr><tr><td>scripts/__init__.py</td><td>Обозначает каталог как Python-пакет; позволяет импортировать модули. Пустой файл не содержит самостоятельного поведения.</td></tr><tr><td>static/favicon.svg</td><td>Векторный значок вкладки браузера.</td></tr><tr><td>static/fonts/LICENSE.txt</td><td>Локальный шрифт, правила его подключения или лицензия. Помогает показывать интерфейс без загрузки шрифтов из интернета.</td></tr><tr><td>static/fonts/fonts.css</td><td>Локальный шрифт, правила его подключения или лицензия. Помогает показывать интерфейс без загрузки шрифтов из интернета.</td></tr><tr><td>static/fonts/manrope-cyrillic-400-normal.woff2</td><td>Локальный шрифт, правила его подключения или лицензия. Помогает показывать интерфейс без загрузки шрифтов из интернета.</td></tr><tr><td>static/fonts/manrope-cyrillic-600-normal.woff2</td><td>Локальный шрифт, правила его подключения или лицензия. Помогает показывать интерфейс без загрузки шрифтов из интернета.</td></tr><tr><td>static/fonts/manrope-cyrillic-700-normal.woff2</td><td>Локальный шрифт, правила его подключения или лицензия. Помогает показывать интерфейс без загрузки шрифтов из интернета.</td></tr><tr><td>static/fonts/manrope-latin-400-normal.woff2</td><td>Локальный шрифт, правила его подключения или лицензия. Помогает показывать интерфейс без загрузки шрифтов из интернета.</td></tr><tr><td>static/fonts/manrope-latin-600-normal.woff2</td><td>Локальный шрифт, правила его подключения или лицензия. Помогает показывать интерфейс без загрузки шрифтов из интернета.</td></tr><tr><td>static/fonts/manrope-latin-700-normal.woff2</td><td>Локальный шрифт, правила его подключения или лицензия. Помогает показывать интерфейс без загрузки шрифтов из интернета.</td></tr><tr><td>static/images/audi-a5.jpg</td><td>Файл изображения автомобиля/элемента интерфейса; используется HTML/CSS/JavaScript по относительному пути. Проверок и исполняемого кода не содержит.</td></tr><tr><td>static/images/bmw520-0.jpg</td><td>Файл изображения автомобиля/элемента интерфейса; используется HTML/CSS/JavaScript по относительному пути. Проверок и исполняемого кода не содержит.</td></tr><tr><td>static/images/bmw520-2.jpg</td><td>Файл изображения автомобиля/элемента интерфейса; используется HTML/CSS/JavaScript по относительному пути. Проверок и исполняемого кода не содержит.</td></tr><tr><td>static/images/bmw520.jpg</td><td>Файл изображения автомобиля/элемента интерфейса; используется HTML/CSS/JavaScript по относительному пути. Проверок и исполняемого кода не содержит.</td></tr><tr><td>static/images/cls-0.jpg</td><td>Файл изображения автомобиля/элемента интерфейса; используется HTML/CSS/JavaScript по относительному пути. Проверок и исполняемого кода не содержит.</td></tr><tr><td>static/images/cls-2.jpg</td><td>Файл изображения автомобиля/элемента интерфейса; используется HTML/CSS/JavaScript по относительному пути. Проверок и исполняемого кода не содержит.</td></tr><tr><td>static/images/cls.jpg</td><td>Файл изображения автомобиля/элемента интерфейса; используется HTML/CSS/JavaScript по относительному пути. Проверок и исполняемого кода не содержит.</td></tr><tr><td>static/images/compact.svg</td><td>Файл изображения автомобиля/элемента интерфейса; используется HTML/CSS/JavaScript по относительному пути. Проверок и исполняемого кода не содержит.</td></tr><tr><td>static/images/geely-cityray.jpg</td><td>Файл изображения автомобиля/элемента интерфейса; используется HTML/CSS/JavaScript по относительному пути. Проверок и исполняемого кода не содержит.</td></tr><tr><td>static/images/hero.svg</td><td>Файл изображения автомобиля/элемента интерфейса; используется HTML/CSS/JavaScript по относительному пути. Проверок и исполняемого кода не содержит.</td></tr><tr><td>static/images/jaecoo-j6.jpg</td><td>Файл изображения автомобиля/элемента интерфейса; используется HTML/CSS/JavaScript по относительному пути. Проверок и исполняемого кода не содержит.</td></tr><tr><td>static/images/m4-0.jpg</td><td>Файл изображения автомобиля/элемента интерфейса; используется HTML/CSS/JavaScript по относительному пути. Проверок и исполняемого кода не содержит.</td></tr><tr><td>static/images/m4-4.jpg</td><td>Файл изображения автомобиля/элемента интерфейса; используется HTML/CSS/JavaScript по относительному пути. Проверок и исполняемого кода не содержит.</td></tr><tr><td>static/images/m4.jpg</td><td>Файл изображения автомобиля/элемента интерфейса; используется HTML/CSS/JavaScript по относительному пути. Проверок и исполняемого кода не содержит.</td></tr><tr><td>static/images/mercedes-glb.jpg</td><td>Файл изображения автомобиля/элемента интерфейса; используется HTML/CSS/JavaScript по относительному пути. Проверок и исполняемого кода не содержит.</td></tr><tr><td>static/images/mustang-0.jpg</td><td>Файл изображения автомобиля/элемента интерфейса; используется HTML/CSS/JavaScript по относительному пути. Проверок и исполняемого кода не содержит.</td></tr><tr><td>static/images/mustang-2.jpg</td><td>Файл изображения автомобиля/элемента интерфейса; используется HTML/CSS/JavaScript по относительному пути. Проверок и исполняемого кода не содержит.</td></tr><tr><td>static/images/mustang.jpg</td><td>Файл изображения автомобиля/элемента интерфейса; используется HTML/CSS/JavaScript по относительному пути. Проверок и исполняемого кода не содержит.</td></tr><tr><td>static/images/norde-symbol.svg</td><td>Файл изображения автомобиля/элемента интерфейса; используется HTML/CSS/JavaScript по относительному пути. Проверок и исполняемого кода не содержит.</td></tr><tr><td>static/images/sedan.svg</td><td>Файл изображения автомобиля/элемента интерфейса; используется HTML/CSS/JavaScript по относительному пути. Проверок и исполняемого кода не содержит.</td></tr><tr><td>static/images/solaris-krs.jpg</td><td>Файл изображения автомобиля/элемента интерфейса; используется HTML/CSS/JavaScript по относительному пути. Проверок и исполняемого кода не содержит.</td></tr><tr><td>static/images/suv.svg</td><td>Файл изображения автомобиля/элемента интерфейса; используется HTML/CSS/JavaScript по относительному пути. Проверок и исполняемого кода не содержит.</td></tr><tr><td>static/images/tank-300.jpg</td><td>Файл изображения автомобиля/элемента интерфейса; используется HTML/CSS/JavaScript по относительному пути. Проверок и исполняемого кода не содержит.</td></tr><tr><td>static/images/tank-500.jpg</td><td>Файл изображения автомобиля/элемента интерфейса; используется HTML/CSS/JavaScript по относительному пути. Проверок и исполняемого кода не содержит.</td></tr><tr><td>static/images/wey-80.jpg</td><td>Файл изображения автомобиля/элемента интерфейса; используется HTML/CSS/JavaScript по относительному пути. Проверок и исполняемого кода не содержит.</td></tr><tr><td>static/legal/2026-11-23.1/consent.html</td><td>Ресурс проекта; назначение уточняется по имени, содержимому и ссылкам на него в коде.</td></tr><tr><td>static/legal/2026-11-23.1/privacy.html</td><td>Ресурс проекта; назначение уточняется по имени, содержимому и ссылкам на него в коде.</td></tr><tr><td>static/legal/2026-11-23.1/terms.html</td><td>Ресурс проекта; назначение уточняется по имени, содержимому и ссылкам на него в коде.</td></tr><tr><td>static/legal/2026-12-01.1/consent.html</td><td>Ресурс проекта; назначение уточняется по имени, содержимому и ссылкам на него в коде.</td></tr><tr><td>static/legal/2026-12-01.1/privacy.html</td><td>Ресурс проекта; назначение уточняется по имени, содержимому и ссылкам на него в коде.</td></tr><tr><td>static/legal/2026-12-01.1/terms.html</td><td>Ресурс проекта; назначение уточняется по имени, содержимому и ссылкам на него в коде.</td></tr><tr><td>static/legal.css</td><td>Стили юридических страниц.</td></tr><tr><td>tests/__init__.py</td><td>Обозначает каталог как Python-пакет; позволяет импортировать модули. Пустой файл не содержит самостоятельного поведения.</td></tr><tr><td>tests/fixtures/upload-car.jpg</td><td>Тестовое изображение/фикстура; подготовленные входные данные для проверок.</td></tr><tr><td>tests/tdd_demo/__init__.py</td><td>Обозначает каталог как Python-пакет; позволяет импортировать модули. Пустой файл не содержит самостоятельного поведения.</td></tr></table><p>vendor содержит Flask/Werkzeug/Jinja, PyMongo/BSON, bcrypt, Pillow, pytest и его зависимости, requests и его зависимости, Selenium и его зависимости, dotenv, tzdata и другие поставляемые библиотеки. В dist-info находятся версии, лицензии и метаданные. Их внутренние реализации не являются тестами сайта. runtime содержит mongod.exe, DLL Microsoft и лицензии; исходный Python-код запуска находится отдельно в portable_mongo.py.</p><h1>11. Короткий ответ для комиссии</h1><p>«Сервер написан на Python с Flask, данные хранятся в MongoDB. PyMongo выполняет запросы и транзакции. Интерфейс работает на HTML, CSS и обычном JavaScript без Node.js. Для автоматических проверок использован pytest: модульные, интеграционные и браузерные с Selenium. HTTP-сценарии описаны в коллекции Postman и выполняются Python-исполнителем. Нагрузка создаётся параллельными HTTP-запросами к каталогу. Тесты работают на отдельном порту и с отдельной тестовой базой. Результаты сохраняются в отчётах».</p></body></html>
